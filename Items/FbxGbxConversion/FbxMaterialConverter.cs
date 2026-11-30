@@ -115,7 +115,7 @@ internal class FbxMaterialConverter
             SrgbToLinear(color.R / 255.0f), SrgbToLinear(color.G / 255.0f), SrgbToLinear(color.B / 255.0f));
     }
 
-    static float SrgbToLinear(float c)
+    internal static float SrgbToLinear(float c)
     {
         c = Math.Clamp(c, 0f, 1f);
         return c <= 0.04045f
@@ -123,7 +123,8 @@ internal class FbxMaterialConverter
             : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
     }
 
-    static float LinearToSrgb(float value)
+    // also used by the decompiler to turn TargetColor back into a config color
+    internal static float LinearToSrgb(float value)
     {
         return value <= 0.0031308f
             ? value * 12.92f
@@ -143,52 +144,5 @@ internal class FbxMaterialConverter
     bool TryFindMaterialConfig(string matName, ConfigIndex configIndex, out MaterialConfig materialConfig)
     {
         return configIndex.MaterialConfigsByName.TryGetValue(matName, out materialConfig!);
-    }
-
-    //------------------------------
-    // reconstruction
-    //------------------------------
-    public Dictionary<CPlugMaterialUserInst, int> RebuildMaterials(List<CPlugMaterialUserInst> materials, ItemConfig itemConfig, out List<ImportedMaterial> importedMaterials)
-    {
-        Dictionary<CPlugMaterialUserInst, int> materialIndices = new Dictionary<CPlugMaterialUserInst, int>();
-        itemConfig.Materials = [];
-        importedMaterials = [];
-        foreach (var mat in materials)
-        {
-            var result = RebuildMaterial(mat);
-
-            itemConfig.Materials.Add(result.MaterialConfig);
-            materialIndices.Add(mat, importedMaterials.Count);
-            importedMaterials.Add(result.Material);
-        }
-        return materialIndices;
-    }
-
-    (ImportedMaterial Material, MaterialConfig MaterialConfig) RebuildMaterial(CPlugMaterialUserInst materialUserInst)
-    {
-        var mat = new ImportedMaterial
-        {
-            Name = string.IsNullOrWhiteSpace(materialUserInst.Name) ? "UnnamedMaterial" : materialUserInst.Name,
-        };
-
-        var matConfig = new MaterialConfig()
-        {
-            GameplayId = materialUserInst.SurfaceGameplayId,
-            PhysicsId = materialUserInst.SurfacePhysicId,
-            Name = mat.Name,
-            //not reliable!
-            Link = _materialLibrary.Materials.FirstOrDefault(m => m.Value.LinkFull == materialUserInst.Link, new KeyValuePair<string, DMaterial>("", null!)).Key,
-            BaseTexture = materialUserInst.BaseTexture,
-            Model = materialUserInst.Model,
-        };
-        if (materialUserInst.CstValues?.Length > 0)
-        {
-            float r = LinearToSrgb(BitConverter.Int32BitsToSingle(materialUserInst.CstValues[0])) * 255f;
-            float g = LinearToSrgb(BitConverter.Int32BitsToSingle(materialUserInst.CstValues[1])) * 255f;
-            float b = LinearToSrgb(BitConverter.Int32BitsToSingle(materialUserInst.CstValues[2])) * 255f;
-            matConfig.Color = Color.FromArgb((int)r, (int)g, (int)b);
-        }
-
-        return (mat, matConfig);
     }
 }

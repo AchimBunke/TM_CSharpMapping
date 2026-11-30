@@ -233,6 +233,8 @@ public class InstanceCollectionConfig
     public List<string> Meshes { get; set; } = new List<string>();
     [JsonPropertyName("Lights")]
     public List<string> Lights { get; set; } = new List<string>();
+    [JsonPropertyName("ParticleFx")]
+    public List<string> ParticleFx { get; set; } = new List<string>();
     [JsonPropertyName("Instances")]
     public List<string> Instances { get; set; } = new List<string>();
 
@@ -629,6 +631,14 @@ public class ParticleFxConfig
     [JsonPropertyName("Fx")]
     // nullable: a default (Undefined) JsonElement throws when the config is serialized
     public JsonElement? Fx { get; set; } = null;
+
+    // Fx is shared, not deep-copied: instance clones load through the template's cached fx system anyway
+    public ParticleFxConfig Clone() => new ParticleFxConfig
+    {
+        Name = Name,
+        Variant = Variant,
+        Fx = Fx,
+    };
 }
 
 public class LightConfig
@@ -713,6 +723,7 @@ public class LightConfig
         return new LightConfig
         {
             Name = this.Name,
+            Variant = this.Variant,
             Type = this.Type,
             Color = this.Color,
             Intensity = this.Intensity,

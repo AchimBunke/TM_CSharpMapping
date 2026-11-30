@@ -49,6 +49,50 @@ public static class CustomMaterialUtils
     }
 
     /// <summary>
+    /// Reverse of <see cref="ToUserTexturePath"/>: a UserTextures path starting with "Items\" is an own file (kept relative,
+    /// the game resolves it below Documents\Trackmania), everything else a texture inside the game data.
+    /// </summary>
+    public static (string Path, AssetType Type) FromUserTexturePath(string texture)
+    {
+        var p = texture.Replace('/', '\\');
+        return p.StartsWith(@"Items\", StringComparison.OrdinalIgnoreCase)
+            ? (p, AssetType.ImgFile)
+            : (p, AssetType.GameTexture);
+    }
+
+    /// <summary>
+    /// Reverse of the layers <see cref="ApplyCustomMaterial"/> writes: the MaterialConfig image field for a UserTextures
+    /// layer, or null for a layer the config can't express.
+    /// </summary>
+    public static string? SlotForLayer(int layer, string? model)
+    {
+        if (layer == ColorLayer(model))
+            return nameof(MaterialConfig.ColorImage);
+        return layer switch
+        {
+            LayerSpecular => nameof(MaterialConfig.RoughnessImage),
+            LayerNormal => nameof(MaterialConfig.NormalImage),
+            LayerEnergy => nameof(MaterialConfig.EnergyImage),
+            LayerSelfIllum => nameof(MaterialConfig.SelfIllumImage),
+            _ => null,
+        };
+    }
+
+    /// <summary>Reverse of <see cref="EncodeUvAnimData"/>: fills FrameCount/FramesX/FramesY or SpeedU/SpeedV of <paramref name="anim"/> (its Type must be set).</summary>
+    public static void DecodeUvAnimData(UvAnimConfig anim, ulong data)
+    {
+        if (anim.Type is "TransSubTexture" or "TransSubTexture2")
+        {
+            anim.FrameCount = (int)(uint)data;
+            anim.FramesX = (ushort)(data >> 32);
+            anim.FramesY = (ushort)(data >> 48);
+            return;
+        }
+        anim.SpeedU = BitConverter.Int32BitsToSingle((int)(uint)data);
+        anim.SpeedV = BitConverter.Int32BitsToSingle((int)(uint)(data >> 32));
+    }
+
+    /// <summary>
     /// UvAnim.Data as the game reads it (layout confirmed with NadeoImporter output and in-game):
     /// TransSubTexture(2) = FrameCount (32 bit) | FramesX (16 bit) | FramesY (16 bit);
     /// everything else = float SpeedU in the low 32 bits, float SpeedV in the high 32 bits.
@@ -128,5 +172,25 @@ public static class CustomMaterialUtils
     {
         material.Csts = [.. material.Csts ?? [], new CPlugMaterialUserInst.Cst { Name = name, Type = "Real", ValueCount = values.Length }];
         material.CstValues = [.. material.CstValues ?? [], .. values.Select(BitConverter.SingleToInt32Bits)];
+    }
+
+    /// <summary>Reverse of <see cref="AddRealConstant"/>: the values of constant <paramref name="name"/> (CstValues are laid out in Csts order).</summary>
+    public static bool TryGetRealConstant(CPlugMaterialUserInst material, string name, out float[] values)
+    {
+        values = [];
+        int offset = 0;
+        foreach (var cst in material.Csts ?? [])
+        {
+            if (cst.Name == name && cst.Type == "Real")
+            {
+                var cstValues = material.CstValues ?? [];
+                if (offset + cst.ValueCount > cstValues.Length)
+                    return false;
+                values = cstValues.Skip(offset).Take(cst.ValueCount).Select(BitConverter.Int32BitsToSingle).ToArray();
+                return true;
+            }
+            offset += cst.ValueCount;
+        }
+        return false;
     }
 }

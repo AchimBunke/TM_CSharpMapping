@@ -11,6 +11,21 @@ public static class FileUtils
         if(string.IsNullOrWhiteSpace(path))
             return path;
         var full = Path.GetFullPath(path);
+
+        // The path itself may be the link (e.g. Documents\Trackmania without a trailing separator); the loop below only
+        // checks its parents.
+        FileSystemInfo self = Directory.Exists(full) ? new DirectoryInfo(full) : new FileInfo(full);
+        if (self.Exists)
+        {
+            try
+            {
+                if (self.ResolveLinkTarget(returnFinalTarget: true) is { } selfTarget)
+                    return selfTarget.FullName;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         var current = new DirectoryInfo(Path.GetDirectoryName(full)!);
         var tail = Path.GetFileName(full);
 

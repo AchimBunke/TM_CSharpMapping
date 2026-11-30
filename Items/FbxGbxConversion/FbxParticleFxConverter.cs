@@ -44,10 +44,14 @@ internal static class FbxParticleFxConverter
         return ToolResult.Success(defs, nameof(FbxParticleFxConverter));
     }
 
-    /// <summary>Each fx config is converted once, so every variant references the same CPlugFxSystem instance.</summary>
+    /// <summary>
+    /// Each fx config is converted once, so every variant references the same CPlugFxSystem instance.
+    /// Instance clones are cached under their template name, so all instances of a collection share one fx system.
+    /// </summary>
     static ToolResult<CPlugFxSystem> GetOrLoadFxSystem(ParticleFxConfig fxConfig, ConfigIndex configIndex)
     {
-        if (configIndex.LoadedFxSystemsByName.TryGetValue(fxConfig.Name, out var cached))
+        var cacheKey = configIndex.OriginalNodes.TryGetValue(fxConfig.Name, out var templateName) ? templateName : fxConfig.Name;
+        if (configIndex.LoadedFxSystemsByName.TryGetValue(cacheKey, out var cached))
             return ToolResult.Success(cached, nameof(FbxParticleFxConverter));
 
         if (fxConfig.Fx is not { ValueKind: JsonValueKind.Object } fxJson)
@@ -74,7 +78,7 @@ internal static class FbxParticleFxConverter
         foreach (var warning in converter.Warnings)
             Logger.Warn($"ParticleFx {fxConfig.Name}: {warning}");
 
-        configIndex.LoadedFxSystemsByName[fxConfig.Name] = fxSystem;
+        configIndex.LoadedFxSystemsByName[cacheKey] = fxSystem;
         return ToolResult.Success(fxSystem, nameof(FbxParticleFxConverter));
     }
 

@@ -8,7 +8,23 @@ public class DMaterialLibrary
     public Dictionary<string, DMaterial> Materials { get; set; }
         = new(StringComparer.OrdinalIgnoreCase);
 
-
+    /// <summary>
+    /// Reverse of the Link lookup: the library entry whose LinkFull equals <paramref name="linkFull"/> (case and slash
+    /// direction ignored). Several entries can share one LinkFull: aliases like RoadTech / Stadium_RoadTech, or
+    /// Invisible_Dirt / Invisible_Grass / ... which only differ in DSurfaceId. An entry with
+    /// <paramref name="surfaceId"/> wins, otherwise the first one in file order. Aliases can also differ in DUvLayers.
+    /// </summary>
+    public DMaterial? FindByLinkFull(string? linkFull, CPlugSurface.MaterialId? surfaceId = null)
+    {
+        if (string.IsNullOrEmpty(linkFull))
+            return null;
+        string wanted = linkFull.Replace('/', '\\');
+        var matches = Materials.Values
+            .Where(m => string.Equals(m.LinkFull.Replace('/', '\\'), wanted, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return matches.FirstOrDefault(m => surfaceId is not null && m.SurfaceIdValue == surfaceId.ToString())
+            ?? matches.FirstOrDefault();
+    }
 }
 
 public class DMaterial

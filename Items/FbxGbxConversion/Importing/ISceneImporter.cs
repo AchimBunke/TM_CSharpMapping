@@ -71,6 +71,9 @@ public class ImportedMesh
 public class ImportedMaterial
 {
     public required string Name { get; set; }
+
+    /// <summary>Flat preview color (linear RGBA) for exporters. Not read by the import path.</summary>
+    public Vector4? BaseColor { get; set; }
 }
 
 public enum ImportedLightType

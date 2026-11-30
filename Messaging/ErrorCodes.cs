@@ -64,6 +64,8 @@ public static class ErrorCodes
         public const string MissingAsset = "FbxGbxConverter.MissingAsset";
         public const string InvalidVegetTreeConfig = "FbxGbxConverter.InvalidVegetTreeConfig";
         public const string InvalidParticleFx = "FbxGbxConverter.InvalidParticleFx";
+        public const string MissingParticleFxConfig = "FbxGbxConverter.MissingParticleFxConfig";
+        public const string ParticleFxInMovingGroup = "FbxGbxConverter.ParticleFxInMovingGroup";
 
     }
     public static class VariantItemBuilder

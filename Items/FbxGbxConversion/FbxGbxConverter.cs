@@ -566,17 +566,18 @@ public class FbxGbxConverter
     {
         ItemConfig itemConfig = configIndex.ItemConfig;
 
-        void FlattenNestedInstanceCollections(InstanceConfig instanceConfig, List<string> meshes, List<string> lights)
+        void FlattenNestedInstanceCollections(InstanceConfig instanceConfig, List<string> meshes, List<string> lights, List<string> particleFx)
         {
             if (!configIndex.InstanceCollectionConfigsByName.TryGetValue(instanceConfig.Collection, out var instanceCollection))
                 return;
-            
+
             meshes.AddRange(instanceCollection.Meshes);
             lights.AddRange(instanceCollection.Lights);
+            particleFx.AddRange(instanceCollection.ParticleFx);
             foreach (var nestedInstanceName in instanceCollection.Instances)
             {
                 var nestedInstance = configIndex.InstanceConfigsByName[nestedInstanceName];
-                FlattenNestedInstanceCollections(nestedInstance, meshes, lights);
+                FlattenNestedInstanceCollections(nestedInstance, meshes, lights, particleFx);
             }
         }
 
@@ -589,7 +590,14 @@ public class FbxGbxConverter
 
                 List<string> flatMeshes = new List<string>();
                 List<string> flatLights = new List<string>();
-                FlattenNestedInstanceCollections(instanceDef, flatMeshes, flatLights);
+                List<string> flatParticleFx = new List<string>();
+                FlattenNestedInstanceCollections(instanceDef, flatMeshes, flatLights, flatParticleFx);
+
+                // fx entities are placed on the root container at world positions, so they would not follow the
+                // moving group. Fail instead of silently producing a static fx.
+                if (flatParticleFx.Count > 0 && !string.IsNullOrEmpty(instanceDef.MovingGroup))
+                    return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.ParticleFxInMovingGroup,
+                        $"Instance '{instanceDef.Name}' has moving group '{instanceDef.MovingGroup}' but its collection contains particle fx ({string.Join(", ", flatParticleFx)}). Particle fx in moving groups are not supported.");
 
                 foreach (var meshName in flatMeshes)
                 {
@@ -613,7 +621,7 @@ public class FbxGbxConverter
 
                     configIndex.MeshConfigsByName.Add(newConfig.Name, newConfig);
                 }
-                foreach (var lightName in instanceCollection.Lights)
+                foreach (var lightName in flatLights)
                 {
                     var lightNode = node.Children.FirstOrDefault(n => n.Name.StartsWith($"{instanceDef.Name}|{lightName}|"));
                     if (lightNode is null)
@@ -621,10 +629,27 @@ public class FbxGbxConverter
                     if (!configIndex.LightConfigsByName.TryGetValue(lightName, out var templateConfig))
                         return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.MissingLightConfig);
                     var newConfig = templateConfig.Clone();
-                    configIndex.OriginalNodes[newConfig.Name] = templateConfig.Name;
                     newConfig.Name = lightNode.Name;
+                    configIndex.OriginalNodes[newConfig.Name] = templateConfig.Name;
                     // TODO: overrides
+                    if (!string.IsNullOrEmpty(instanceDef.Variant))
+                        newConfig.Variant = instanceDef.Variant;
                     configIndex.LightConfigsByName.Add(newConfig.Name, newConfig);
+                }
+                foreach (var fxName in flatParticleFx)
+                {
+                    var fxNode = node.Children.FirstOrDefault(n => n.Name.StartsWith($"{instanceDef.Name}|{fxName}|"));
+                    if (fxNode is null)
+                        continue; // should not happen
+                    if (!configIndex.ParticleFxConfigsByName.TryGetValue(fxName, out var templateConfig))
+                        return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.MissingParticleFxConfig, fxName);
+                    var newConfig = templateConfig.Clone();
+                    newConfig.Name = fxNode.Name;
+                    // OriginalNodes also makes the clone load through the template's cached fx system (see GetOrLoadFxSystem)
+                    configIndex.OriginalNodes[newConfig.Name] = templateConfig.Name;
+                    if (!string.IsNullOrEmpty(instanceDef.Variant))
+                        newConfig.Variant = instanceDef.Variant;
+                    configIndex.ParticleFxConfigsByName.Add(newConfig.Name, newConfig);
                 }
 
             }
