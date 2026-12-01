@@ -23,19 +23,19 @@ public class SilkAssimpSceneImporter : ISceneImporter
     // =====================================================================
 
     // Where each Blender axis ends up in the target (TM editor) space.
-    static readonly Vector3 BlenderXInTarget = new(1f, 0f, 0f);   // Blender +X
-    static readonly Vector3 BlenderYInTarget = new(0f, 0f, -1f);  // Blender +Y (forward)
-    static readonly Vector3 BlenderZInTarget = new(0f, 1f, 0f);   // Blender +Z (up)
+    internal static readonly Vector3 BlenderXInTarget = new(1f, 0f, 0f);   // Blender +X
+    internal static readonly Vector3 BlenderYInTarget = new(0f, 0f, -1f);  // Blender +Y (forward)
+    internal static readonly Vector3 BlenderZInTarget = new(0f, 1f, 0f);   // Blender +Z (up)
 
     // Row-vector matrix (System.Numerics):  v_target = v_blender * BlenderToTarget
-    static readonly Matrix4x4 BlenderToTarget = new(
+    internal static readonly Matrix4x4 BlenderToTarget = new(
         BlenderXInTarget.X, BlenderXInTarget.Y, BlenderXInTarget.Z, 0f,
         BlenderYInTarget.X, BlenderYInTarget.Y, BlenderYInTarget.Z, 0f,
         BlenderZInTarget.X, BlenderZInTarget.Y, BlenderZInTarget.Z, 0f,
         0f, 0f, 0f, 1f);
 
     // Pure axis permutation/sign matrix -> inverse == transpose.
-    static readonly Matrix4x4 TargetToBlender = Matrix4x4.Transpose(BlenderToTarget);
+    internal static readonly Matrix4x4 TargetToBlender = Matrix4x4.Transpose(BlenderToTarget);
 
     // If you ever pick a mirrored basis (det < 0) triangle winding must be flipped.
     static readonly bool TargetMirrorsHandedness = BlenderToTarget.GetDeterminant() < 0f;
@@ -567,7 +567,7 @@ public class SilkAssimpSceneImporter : ISceneImporter
     /// translation. If lights look wrong at depth > 1, this is the place to look - it depends on
     /// what your light emitter expects.
     /// </summary>
-    static Matrix4x4 LightGlobalFromNode(Matrix4x4 nodeGlobal)
+    internal static Matrix4x4 LightGlobalFromNode(Matrix4x4 nodeGlobal)
     {
         Matrix4x4 m = Matrix4x4.Transpose(nodeGlobal);
         m.M14 = m.M24 = m.M34 = 0f;
@@ -615,113 +615,7 @@ public class SilkAssimpSceneImporter : ISceneImporter
     /// <summary>
     /// Fix all provided axis/position offsets that are pure vectors as they are assumed to be in
     /// the original (Blender) coordinate space and need to be transformed into the target space.
+    /// Done in ConfigAxes, next to its inverse (ConfigAxes.ToBlender).
     /// </summary>
-    public void FixConfigAxes(ItemConfig itemConfig)
-    {
-        static Vector3 Fix(Vector3 v) => Vector3.Transform(v, BlenderToTarget);
-       
-        static Quaternion FixQuaternion(Quaternion q)
-        {
-            Quaternion matrixRotation = Quaternion.CreateFromRotationMatrix(BlenderToTarget);
-            Quaternion matrixRotationInv = Quaternion.Conjugate(matrixRotation);
-            return Quaternion.Normalize(
-                Quaternion.Multiply(
-                Quaternion.Multiply(matrixRotationInv, q),
-                matrixRotation));
-        }
-
-        if (itemConfig.Waypoint != null)
-        {
-            if (itemConfig.Waypoint.DefaultGravitySpawn.HasValue)
-                itemConfig.Waypoint.DefaultGravitySpawn = Fix(itemConfig.Waypoint.DefaultGravitySpawn.Value);
-        }
-        if (itemConfig.Placement != null)
-        {
-            if (itemConfig.Placement.CubeCenter.HasValue)
-                itemConfig.Placement.CubeCenter = Fix(itemConfig.Placement.CubeCenter.Value);
-            if (itemConfig.Placement.PivotPositions != null)
-            {
-                for (int i = 0; i < itemConfig.Placement.PivotPositions.Count; ++i)
-                    itemConfig.Placement.PivotPositions[i] = Fix(itemConfig.Placement.PivotPositions[i]);
-            }
-            if (itemConfig.Placement.PivotRotations != null)
-            {
-                // Same formula as before, only the matrix now comes from the shared config.
-                // (q' = C^-1 * q * C; the other order gave the right axis but the wrong sign
-                //  for your pipeline.)
-                for (int i = 0; i < itemConfig.Placement.PivotRotations.Count; ++i)
-                    itemConfig.Placement.PivotRotations[i] = FixQuaternion(itemConfig.Placement.PivotRotations[i]);
-            }
-            if (itemConfig.Placement.MagnetPositions != null)
-            {
-                for (int i = 0; i < itemConfig.Placement.MagnetPositions.Count; ++i)
-                    itemConfig.Placement.MagnetPositions[i] = Fix(itemConfig.Placement.MagnetPositions[i]);
-            }
-            if (itemConfig.Placement.MagnetRotations != null)
-            {
-                // NOTE: these Euler angles are hardcoded for the current Y->-Z / Z->Y mapping and
-                // do NOT follow BlenderToTarget. If you change the axes above, this line must be
-                // revisited.
-                for (int i = 0; i < itemConfig.Placement.MagnetRotations.Count; ++i)
-                    itemConfig.Placement.MagnetRotations[i] = new Vec3(
-                        itemConfig.Placement.MagnetRotations[i].X - 90,
-                        itemConfig.Placement.MagnetRotations[i].Z,
-                        -itemConfig.Placement.MagnetRotations[i].Y);
-            }
-
-            if (itemConfig.Placement.PlacementClass != null)
-            {
-                if (itemConfig.Placement.PlacementClass.WorldDir.HasValue)
-                    itemConfig.Placement.PlacementClass.WorldDir = Fix(itemConfig.Placement.PlacementClass.WorldDir.Value);
-            }
-        }
-        foreach (var meshConfig in itemConfig.Meshes)
-        {
-            if (meshConfig.GameplayMainDir.HasValue)
-                meshConfig.GameplayMainDir = Fix(meshConfig.GameplayMainDir.Value);
-        }
-        foreach (var movingGroup in itemConfig.MovingGroups)
-        {
-            var km = movingGroup.KinematicMovement;
-
-            var (newTransAxis, transSign) = MapAxis(km.TransAxis);
-            km.TransAxis = newTransAxis;
-            if (transSign < 0f)
-            {
-                km.TransMin = -km.TransMin;
-                km.TransMax = -km.TransMax;
-            }
-
-            // Only the axis is remapped here (as before). If the source axis maps with a negative
-            // sign, any rotation angle/limits on it flip sign as well.
-            var (newRotAxis, _) = MapAxis(km.RotAxis);
-            km.RotAxis = newRotAxis;
-        }
-        foreach(var attachment in itemConfig.Attachments)
-        {
-            for (int i = 0; i < attachment.Positions.Length; ++i)
-                attachment.Positions[i] = Fix(attachment.Positions[i]);
-            for (int i = 0; i < attachment.Rotations.Length; ++i)
-                attachment.Rotations[i] = new Vec3(
-                        attachment.Rotations[i].Z,
-                        attachment.Rotations[i].X,
-                        -attachment.Rotations[i].Y);
-        }
-    }
-
-    /// <summary>Maps a source (Blender) axis onto the target axis it lands on, plus the sign.</summary>
-    static (NPlugDyna_SKinematicConstraint.EAxis axis, float sign) MapAxis(NPlugDyna_SKinematicConstraint.EAxis source)
-    {
-        Vector3 image = source switch
-        {
-            NPlugDyna_SKinematicConstraint.EAxis.X => BlenderXInTarget,
-            NPlugDyna_SKinematicConstraint.EAxis.Y => BlenderYInTarget,
-            NPlugDyna_SKinematicConstraint.EAxis.Z => BlenderZInTarget,
-            _ => throw new NotSupportedException($"Unsupported axis: {source}")
-        };
-
-        if (MathF.Abs(image.X) > 0.5f) return (NPlugDyna_SKinematicConstraint.EAxis.X, MathF.Sign(image.X));
-        if (MathF.Abs(image.Y) > 0.5f) return (NPlugDyna_SKinematicConstraint.EAxis.Y, MathF.Sign(image.Y));
-        return (NPlugDyna_SKinematicConstraint.EAxis.Z, MathF.Sign(image.Z));
-    }
+    public void FixConfigAxes(ItemConfig itemConfig) => ConfigAxes.ToTarget(itemConfig);
 }

@@ -109,6 +109,15 @@ public class MaterialConfig
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [JsonPropertyName("RoughnessBitmap")]
     public string? RoughnessBitmap { get; set; }
+
+    /// <summary>
+    /// VegetTree materials only: kind of the texture set (CPlugVegetTreeModel.TextureSet.U09). Found in the game's
+    /// trees: 0 = bark/trunk (UV1 = unwrap/lightmap), 1 = leaf/branch cards (UV1 = per card data, no lightmap),
+    /// 2 = bark variant (only VegetMapleTrunk/VegetOakBark, meaning unknown). Null: 0 with PhysicsId, 1 without.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonPropertyName("VegetMaterialKind")]
+    public int? VegetMaterialKind { get; set; }
 }
 
 

@@ -21,28 +21,38 @@ public record GbxFbxResult(ItemConfig Config, ImportedScene Scene, IReadOnlyList
 /// 2. its forward converter (FbxGbxConversion)
 /// 3. a <c>GbxXConverter</c> here + one line in <see cref="Convert(NormalizedItem)"/>
 /// 4. anything encoded in both directions (names, axes, packed values) goes into one helper with both directions
-///    (e.g. CustomMaterialUtils.Encode/DecodeUvAnimData, DMaterialLibrary.FindByLinkFull)
+///    (e.g. CustomMaterialUtils.Encode/DecodeUvAnimData, DMaterialLibrary.FindByLinkFull, ConfigAxes for Blender space)
 /// 5. a round-trip test (Gbx -> GbxFbxConverter -> FbxGbxConverter -> GbxFbxConverter again)
 /// </summary>
 public class GbxFbxConverter(DMaterialLibrary materialLibrary)
 {
-    public ToolResult<GbxFbxResult> Convert(CGameItemModel item)
+    /// <param name="itemFilePath">Where the item was loaded from: texture and bitmap references in the Gbx are relative to it.</param>
+    public ToolResult<GbxFbxResult> Convert(CGameItemModel item, string? itemFilePath = null)
     {
         var parsed = new ItemParser().Parse(item);
         if (parsed.IsFailure)
             return ToolResult.Fail(parsed);
-        return Convert(parsed.Value);
+        return Convert(parsed.Value, itemFilePath);
     }
 
-    public ToolResult<GbxFbxResult> Convert(NormalizedItem item)
+    public ToolResult<GbxFbxResult> Convert(NormalizedItem item, string? itemFilePath = null)
     {
-        var ctx = new GbxFbxContext { Item = item, MaterialLibrary = materialLibrary };
+        var ctx = new GbxFbxContext
+        {
+            Item = item,
+            MaterialLibrary = materialLibrary,
+            ItemDirectory = itemFilePath is null ? null : Path.GetDirectoryName(Path.GetFullPath(itemFilePath)),
+        };
 
+        foreach (var warning in item.ParseWarnings)
+            ctx.Warnings.Add(warning);
         ConvertMetadata(ctx);
         // materials first: meshes reference them by scene index
         GbxMaterialConverter.Convert(ctx);
         GbxMeshConverter.Convert(ctx);
         GbxMaterialConverter.RemoveUnused(ctx);
+        // everything above works in target space; the config is stored in Blender space like Blendermania writes it
+        ConfigAxes.ToBlender(ctx.Config);
 
         return ToolResult.Success(new GbxFbxResult(ctx.Config, ctx.Scene, ctx.Warnings), nameof(GbxFbxConverter));
     }
@@ -64,8 +74,18 @@ public class GbxFbxConverter(DMaterialLibrary materialLibrary)
         ctx.Config.ConversionOptions = ItemConversionOptions.None;
 
         if (item.WaypointType != EWaypointType.None)
-            ctx.Warn($"waypoint ({item.WaypointType}) is not converted yet");
+        {
+            ctx.Config.Waypoint = new Waypoint
+            {
+                Type = item.WaypointType,
+                // the trigger models carry NoRespawn (GbxMeshConverter). Gravity and torque of the spawn are not in
+                // NormalizedItem (and the forward converter does not write them either): left unset
+                DefaultGravitySpawn = null,
+                TorqueX = null,
+                TorqueDuration = null,
+            };
+        }
         if (item.PlacementParam is not null)
-            ctx.Warn("placement parameters (pivots, magnets, grid) are not converted yet");
+            ctx.Config.Placement = PlacementConfig.FromPlacementParam(item.PlacementParam);
     }
 }

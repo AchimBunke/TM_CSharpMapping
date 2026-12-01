@@ -355,33 +355,43 @@ internal class FbxMeshConverter
             if (mesh.TextureCoordinateChannels.Length > texChannelIndex)
                 normalizedMesh.TexCoords0 = mesh.TextureCoordinateChannels[texChannelIndex].Select(tc => new Vec2(tc.X, tc.Y)).ToArray();
 
-            if (texAssets.SurfacePhysicsId.HasValue)
-            {
-                int lightmapChannelIndex = 1;
-                if (mesh.TextureCoordinateChannels.Length > lightmapChannelIndex)
-                    normalizedMesh.LightmapCoords = mesh.TextureCoordinateChannels[lightmapChannelIndex].Select(tc => new Vec2(tc.X, tc.Y)).ToArray();
+            // tangents like non-tree meshes (game trees have them; without, the streams got zero tangents)
+            if (mesh.Tangents is not null)
+                normalizedMesh.TangentUs = TransformVectors(mesh.Tangents, localTransform, Matrix4x4.Identity, true).ToArray();
+            if (mesh.BiTangents is not null)
+                normalizedMesh.TangentVs = TransformVectors(mesh.BiTangents, localTransform, Matrix4x4.Identity, true).ToArray();
 
-                int channel2 = 2;
-                if (mesh.TextureCoordinateChannels.Length > channel2)
-                    normalizedMesh.LightmapCoords = mesh.TextureCoordinateChannels[channel2].Select(tc => new Vec2(tc.X, tc.Y)).ToArray();
+            // channels keep their positions (ItemCompiler writes TexCoords0, LightmapCoords, TexCoords1, TexCoords2):
+            // bark kinds: 1 = lightmap/unwrap, 2 = extra; leaf cards: 1 and 2 are data (no lightmap)
+            Vec2[]? Channel(int index) => mesh.TextureCoordinateChannels.Length > index
+                ? mesh.TextureCoordinateChannels[index].Select(tc => new Vec2(tc.X, tc.Y)).ToArray()
+                : null;
+            if (texAssets.VegetHasLightmap)
+            {
+                normalizedMesh.LightmapCoords = Channel(1);
+                normalizedMesh.TexCoords1 = Channel(2);
             }
             else
             {
-                int channel2 = 1;
-                if (mesh.TextureCoordinateChannels.Length > channel2)
-                    normalizedMesh.LightmapCoords = mesh.TextureCoordinateChannels[channel2].Select(tc => new Vec2(tc.X, tc.Y)).ToArray();
+                normalizedMesh.TexCoords1 = Channel(1);
+                normalizedMesh.TexCoords2 = Channel(2);
             }
         }
 
 
+        static int[] ToArgb(Vector4[] channel) => channel.Select(c =>
+            new GBX.NET.Color(c.X * 255f, c.Y * 255f, c.Z * 255f, c.W * 255f).ToArgb()).ToArray();
+        bool isVeget = !string.IsNullOrWhiteSpace(meshConfig.VegetTree);
         if (material.DMaterial is null || material.DMaterial.HasColor0)
         {
-            if (mesh.VertexColorChannels.Length == 1)
-                normalizedMesh.Colors = mesh.VertexColorChannels[0].Select(c =>
-                    new GBX.NET.Color(c.X * 255f, c.Y * 255f, c.Z * 255f, c.W * 255f).ToArgb()).ToArray();
-            else
+            // tree meshes: color layer 0 = Color0, layer 1 = Color1 (leaf cards' per card data, needed by the game)
+            if (mesh.VertexColorChannels.Length == 1 || (isVeget && mesh.VertexColorChannels.Length > 1))
+                normalizedMesh.Colors = ToArgb(mesh.VertexColorChannels[0]);
+            else if (!isVeget)   // game tree meshes without colors have no Color0 stream: don't add a white one
                 normalizedMesh.Colors = Enumerable.Repeat(-1, mesh.Positions.Length).ToArray();
         }
+        if (isVeget && mesh.VertexColorChannels.Length > 1)
+            normalizedMesh.Colors2 = ToArgb(mesh.VertexColorChannels[1]);
 
         normalizedMesh.Name = mesh.Name;
 
@@ -492,9 +502,12 @@ internal class FbxMeshConverter
         var normals = new List<Vec3>();
         var texCoords = new List<Vec2>();
         var lightmapCoords = new List<Vec2>();
+        var texCoords1 = new List<Vec2>();
+        var texCoords2 = new List<Vec2>();
         var tangentsU = new List<Vec3>();
         var tangentsV = new List<Vec3>();
         var colors = new List<int>();
+        var colors2 = new List<int>();
         var indices = new List<int>();
 
         int vertexOffset = 0;
@@ -510,6 +523,12 @@ internal class FbxMeshConverter
             if (mesh.LightmapCoords != null)
                 lightmapCoords.AddRange(mesh.LightmapCoords);
 
+            if (mesh.TexCoords1 != null)
+                texCoords1.AddRange(mesh.TexCoords1);
+
+            if (mesh.TexCoords2 != null)
+                texCoords2.AddRange(mesh.TexCoords2);
+
             if (mesh.TangentUs != null)
                 tangentsU.AddRange(mesh.TangentUs);
 
@@ -518,6 +537,9 @@ internal class FbxMeshConverter
 
             if (mesh.Colors != null)
                 colors.AddRange(mesh.Colors);
+
+            if (mesh.Colors2 != null)
+                colors2.AddRange(mesh.Colors2);
 
             foreach (var index in mesh.Indices)
                 indices.Add(index + vertexOffset);
@@ -531,9 +553,13 @@ internal class FbxMeshConverter
 
         result.TexCoords0 = texCoords.Count > 0 ? texCoords.ToArray() : null;
         result.LightmapCoords = lightmapCoords.Count > 0 ? lightmapCoords.ToArray() : null;
+        // extra tree channels only when every merged mesh has them (else the arrays would not line up)
+        result.TexCoords1 = texCoords1.Count == positions.Count ? texCoords1.ToArray() : null;
+        result.TexCoords2 = texCoords2.Count == positions.Count ? texCoords2.ToArray() : null;
         result.TangentUs = tangentsU.Count > 0 ? tangentsU.ToArray() : null;
         result.TangentVs = tangentsV.Count > 0 ? tangentsV.ToArray() : null;
         result.Colors = colors.Count > 0 ? colors.ToArray() : null;
+        result.Colors2 = colors2.Count == positions.Count ? colors2.ToArray() : null;
 
         DeduplicateVertices(result);
         return result;
@@ -547,9 +573,12 @@ internal class FbxMeshConverter
         var normals = new List<Vec3>();
         var texCoords = mesh.TexCoords0 != null ? new List<Vec2>() : null;
         var lightmapCoords = mesh.LightmapCoords != null ? new List<Vec2>() : null;
+        var texCoords1 = mesh.TexCoords1 != null ? new List<Vec2>() : null;
+        var texCoords2 = mesh.TexCoords2 != null ? new List<Vec2>() : null;
         var tangentUs = mesh.TangentUs != null ? new List<Vec3>() : null;
         var tangentVs = mesh.TangentVs != null ? new List<Vec3>() : null;
         var colors = mesh.Colors != null ? new List<int>() : null;
+        var colors2 = mesh.Colors2 != null ? new List<int>() : null;
 
         var newIndices = new int[mesh.Indices.Length];
 
@@ -562,9 +591,12 @@ internal class FbxMeshConverter
                 mesh.Normals[oldIndex],
                 mesh.TexCoords0?[oldIndex],
                 mesh.LightmapCoords?[oldIndex],
+                mesh.TexCoords1?[oldIndex],
+                mesh.TexCoords2?[oldIndex],
                 mesh.TangentUs?[oldIndex],
                 mesh.TangentVs?[oldIndex],
-                mesh.Colors?[oldIndex]
+                mesh.Colors?[oldIndex],
+                mesh.Colors2?[oldIndex]
             );
 
             if (!vertexMap.TryGetValue(key, out int newIndex))
@@ -577,9 +609,12 @@ internal class FbxMeshConverter
 
                 texCoords?.Add(mesh.TexCoords0![oldIndex]);
                 lightmapCoords?.Add(mesh.LightmapCoords![oldIndex]);
+                texCoords1?.Add(mesh.TexCoords1![oldIndex]);
+                texCoords2?.Add(mesh.TexCoords2![oldIndex]);
                 tangentUs?.Add(mesh.TangentUs![oldIndex]);
                 tangentVs?.Add(mesh.TangentVs![oldIndex]);
                 colors?.Add(mesh.Colors![oldIndex]);
+                colors2?.Add(mesh.Colors2![oldIndex]);
             }
 
             newIndices[i] = newIndex;
@@ -589,9 +624,12 @@ internal class FbxMeshConverter
         mesh.Normals = normals.ToArray();
         mesh.TexCoords0 = texCoords?.ToArray();
         mesh.LightmapCoords = lightmapCoords?.ToArray();
+        mesh.TexCoords1 = texCoords1?.ToArray();
+        mesh.TexCoords2 = texCoords2?.ToArray();
         mesh.TangentUs = tangentUs?.ToArray();
         mesh.TangentVs = tangentVs?.ToArray();
         mesh.Colors = colors?.ToArray();
+        mesh.Colors2 = colors2?.ToArray();
         mesh.Indices = newIndices;
     }
 
@@ -600,9 +638,12 @@ internal class FbxMeshConverter
         Vec3 Normal,
         Vec2? TexCoord,
         Vec2? LightmapCoord,
+        Vec2? TexCoord1,
+        Vec2? TexCoord2,
         Vec3? TangentU,
         Vec3? TangentV,
-        int? Color);
+        int? Color,
+        int? Color2);
 
     /// <summary>
     /// A <see cref="Matrix4x4"/> quantized to a fixed decimal precision so it can be used as a reliable

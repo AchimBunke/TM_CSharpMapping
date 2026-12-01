@@ -177,13 +177,39 @@ public class ItemConfig
                 ILayout: attachment.Layout);
             for (int i = 0; i < attachment.Positions.Length; i++)
             {
-                var quat = Quaternion.CreateFromYawPitchRoll(attachment.Rotations[i].X * MathUtils.Deg2Rad, attachment.Rotations[i].Y * MathUtils.Deg2Rad, attachment.Rotations[i].Z * MathUtils.Deg2Rad);
-                var location = new ItemAttachmentLocation(attachment.Positions[i], quat, definition);
+                var location = new ItemAttachmentLocation(attachment.Positions[i], AttachmentRotation(attachment.Rotations[i]), definition);
                 locations.Add(location);
             }
            
         }
         return locations;
+    }
+
+    /// <summary>An attachment rotation: yaw/pitch/roll in degrees in the config's X/Y/Z. Inverse: <see cref="AttachmentYawPitchRoll"/>.</summary>
+    public static Quaternion AttachmentRotation(Vec3 yawPitchRoll)
+        => Quaternion.CreateFromYawPitchRoll(yawPitchRoll.X * MathUtils.Deg2Rad, yawPitchRoll.Y * MathUtils.Deg2Rad, yawPitchRoll.Z * MathUtils.Deg2Rad);
+
+    /// <summary>
+    /// Inverse of <see cref="AttachmentRotation"/>. CreateFromYawPitchRoll is roll (Z), then pitch (X), then yaw (Y);
+    /// its row-vector matrix has M32 = -sin(pitch), M31/M33 = yaw and M12/M22 = roll. At pitch +-90 degrees yaw and
+    /// roll turn the same axis: roll is set to 0 and the whole turn goes into yaw.
+    /// </summary>
+    public static Vec3 AttachmentYawPitchRoll(Quaternion rotation)
+    {
+        var m = Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation));
+        float pitch = MathF.Asin(Math.Clamp(-m.M32, -1f, 1f));
+        float yaw, roll;
+        if (MathF.Abs(m.M32) < 0.99999f)
+        {
+            yaw = MathF.Atan2(m.M31, m.M33);
+            roll = MathF.Atan2(m.M12, m.M22);
+        }
+        else
+        {
+            yaw = MathF.Atan2(-m.M13, m.M11);
+            roll = 0;
+        }
+        return new Vec3(yaw * MathUtils.Rad2Deg, pitch * MathUtils.Rad2Deg, roll * MathUtils.Rad2Deg);
     }
 
     static JsonSerializerOptions serializerOptions = new JsonSerializerOptions
@@ -440,7 +466,7 @@ public class MovingGroupConfig
                 {
                     Ease = sf.Ease,
                     Reverse = sf.Reverse,
-                    Duration = (uint)sf.Duration.Milliseconds,
+                    Duration = (uint)sf.Duration.TotalMilliseconds, // Milliseconds is only the 0..999 part
                 };
             }).ToList() ?? new List<SubAnimFunc>(),
 
@@ -453,7 +479,7 @@ public class MovingGroupConfig
                 {
                     Ease = sf.Ease,
                     Reverse = sf.Reverse,
-                    Duration = (uint)sf.Duration.Milliseconds,
+                    Duration = (uint)sf.Duration.TotalMilliseconds, // Milliseconds is only the 0..999 part
                 };
             }).ToList() ?? new List<SubAnimFunc>(),
 
@@ -465,7 +491,7 @@ public class MovingGroupConfig
                 TopToBottom = kinematicConstraint.ShaderTcDataTransSub.TopToBottom,
                 TextureAnims = kinematicConstraint.ShaderTcAnimFunc?.Select(sf => new TextureAnim
                 {
-                    Duration = (uint)sf.Duration.Milliseconds,
+                    Duration = (uint)sf.Duration.TotalMilliseconds, // Milliseconds is only the 0..999 part
                     TextureID = sf.TextureId,
                 }).ToList() ?? new List<TextureAnim>(),
             } : null,
@@ -927,7 +953,8 @@ public class PlacementConfig
             FlyVOffset = placementParam.FlyVOffset,
             PivotSnapDistance = placementParam.PivotSnapDistance,
             PivotPositions = placementParam.PivotPositions?.ToList() ?? new List<Vec3>(),
-            PivotRotations = placementParam.PivotRotations?.Select(q => q.ToQuaternion()).ToList() ?? new List<Quaternion>(),
+            // the Gbx stores W first (see Quat.Fixed() in ToPlacementParam): GBX.NET's X holds W
+            PivotRotations = placementParam.PivotRotations?.Select(q => new Quaternion(q.Y, q.Z, q.W, q.X)).ToList() ?? new List<Quaternion>(),
             MagnetPositions = placementParam.MagnetLocs?.Select(ml => ml.Position).ToList() ?? new List<Vec3>(),
             MagnetRotations = placementParam.MagnetLocs?.Select(ml => ml.YawPitchRoll).ToList() ?? new List<Vec3>(),
         };

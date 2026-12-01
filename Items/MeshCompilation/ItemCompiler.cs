@@ -595,6 +595,10 @@ public class ItemCompiler
                 else
                 {
                     light = ObjectCloner.DeepCloneObject(normalizedLight.Light)!;
+                    // the LightRef holds the light relative to this model; the light's own transform may still be the
+                    // world transform it was built with (FbxLightConverter builds it before the group anchor is known).
+                    // The game places it relative to the entity, so a stale one is moved by the anchor a second time.
+                    light.U05 = Iso4Utils.IsoFromTransform(lightRef.Position, lightRef.Rotation);
                 }
 
                 lights.Add(light);
@@ -1456,10 +1460,8 @@ public class ItemCompiler
                     textureSet.References.U03.Descriptor = NodeRefUtils.CreateFile(texAssets.RoughnessBitmap.Path);
                 }
 
-                if(!texAssets.SurfacePhysicsId.HasValue)
-                {
-                    textureSet.U09 = 1; // not sure
-                }
+                // material kind (0 bark, 1 leaf cards, 2 bark variant), see MaterialConfig.VegetMaterialKind
+                textureSet.U09 = (byte)texAssets.ResolvedVegetMaterialKind;
                 return textureSet;
             }
 

@@ -9,6 +9,8 @@ internal class GbxFbxContext
 {
     public required NormalizedItem Item { get; init; }
     public required DMaterialLibrary MaterialLibrary { get; init; }
+    /// <summary>Folder of the item file. Gbx file references (TextureSets, tree bitmaps) are relative to it.</summary>
+    public string? ItemDirectory { get; init; }
 
     public ItemConfig Config { get; } = new();
     public ImportedScene Scene { get; } = new() { RootNode = new ImportedNode { Name = "Root", LocalTransform = System.Numerics.Matrix4x4.Identity, GlobalTransform = System.Numerics.Matrix4x4.Identity } };
@@ -19,6 +21,13 @@ internal class GbxFbxContext
 
     /// <summary>(physics id, gameplay id) of collision-only geometry -> index in Scene.Materials.</summary>
     public Dictionary<(GBX.NET.Engines.Plug.CPlugSurface.MaterialId, GBX.NET.Engines.Plug.CPlugSurface.GameplayId), int> CollisionMaterials { get; } = [];
+
+    /// <summary>Dynamic model key -> id of its moving group (to resolve RelativeMovingParentKey after the walk).</summary>
+    public Dictionary<int, string> MovingGroupIdByModelKey { get; } = [];
+    /// <summary>Constraint/params/parent/transform of a moving entity -> its group id (LOD-split groups share one).</summary>
+    public Dictionary<string, string> MovingGroupIdBySignature { get; } = [];
+    /// <summary>Moving groups whose parent (a model key) is resolved after the walk.</summary>
+    public List<(MovingGroupConfig Group, int ParentModelKey)> PendingMovingParents { get; } = [];
 
     // Blender cuts names at 63 bytes; the forward converter matches nodes and materials by exact name, so a cut name
     // would lose its config. Stay well below that.
@@ -38,6 +47,46 @@ internal class GbxFbxContext
         for (int i = 2; !usedNames.Add(name); i++)
             name = $"{clean}_{i}";
         return name;
+    }
+
+    /// <summary>
+    /// A file reference of the Gbx as absolute path (how the forward converter resolves asset paths). Without the
+    /// item's folder a relative reference stays as it is.
+    /// </summary>
+    public string? ResolveItemFile(string? path)
+    {
+        if (string.IsNullOrEmpty(path))
+            return null;
+        if (Path.IsPathRooted(path))
+            return path;
+        if (ItemDirectory is null)
+        {
+            Warn("file references are relative to the item file, but its path is unknown (pass itemFilePath): written as they are");
+            return path;
+        }
+        return Path.GetFullPath(Path.Combine(ItemDirectory, path));
+    }
+
+    /// <summary>
+    /// A file reference as absolute path, relative to the Gbx file that holds the reference (e.g. an external
+    /// VegetTreeModel of a game item refers to textures relative to itself, not to the item). Falls back to
+    /// <see cref="ResolveItemFile"/> when the holder's folder is unknown.
+    /// </summary>
+    public string? ResolveRef(GBX.NET.Components.GbxRefTableFile? file)
+    {
+        if (file is null || string.IsNullOrEmpty(file.FilePath))
+            return null;
+        try
+        {
+            var full = file.GetFullPath();
+            if (Path.IsPathRooted(full))
+                return Path.GetFullPath(full);
+        }
+        catch (Exception)
+        {
+            // no file system path on the ref table: resolve against the item
+        }
+        return ResolveItemFile(file.FilePath);
     }
 
     public void Warn(string message)

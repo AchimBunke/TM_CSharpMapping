@@ -20,12 +20,27 @@ internal static class GbxMaterialConverter
     {
         foreach (var (key, material) in ctx.Item.MaterialPool)
         {
-            if (material.Type != MaterialType.UserInstance || material.MaterialUserInst is null)
+            MaterialConfig config;
+            if (material.Type == MaterialType.TextureSet)
             {
-                ctx.Warn($"material '{material.Name}': {material.Type} materials are not converted yet, meshes using it are skipped");
+                // ItemParser makes one pool entry per tree material slot, also for the same TextureSet: equal ones share
+                config = ConvertTextureSetMaterial(material, material.Name, ctx);
+                var same = ctx.Config.Materials.FirstOrDefault(m => m.Type == MaterialConfigType.TextureSet && m.Name.StartsWith(material.Name)
+                    && SameContent(m, config));
+                if (same is not null)
+                {
+                    ctx.SceneMaterialByMaterialKey[key] = ctx.Scene.Materials.FindIndex(m => m.Name == same.Name);
+                    continue;
+                }
+                config.Name = ctx.UniqueName(material.Name);
+            }
+            else if (material.MaterialUserInst is not null)
+                config = ConvertMaterial(material.MaterialUserInst, ctx.UniqueName(material.Name), ctx);
+            else
+            {
+                ctx.Warn($"material '{material.Name}' has no material data, meshes using it are skipped");
                 continue;
             }
-            var config = ConvertMaterial(material.MaterialUserInst, ctx.UniqueName(material.Name), ctx);
             ctx.SceneMaterialByMaterialKey[key] = AddSceneMaterial(ctx, config);
         }
     }
@@ -77,10 +92,44 @@ internal static class GbxMaterialConverter
             mesh.MaterialIndex = newIndex[mesh.MaterialIndex];
 
         var usedAssets = ctx.Config.Materials
-            .SelectMany(m => new[] { m.ColorImage, m.RoughnessImage, m.NormalImage, m.EnergyImage, m.SelfIllumImage })
-            .Where(id => id is not null)
+            .SelectMany(m => new[] { m.ColorImage, m.RoughnessImage, m.NormalImage, m.EnergyImage, m.SelfIllumImage, m.DiffuseBitmap, m.NormalBitmap, m.RoughnessBitmap })
+            .Concat(ctx.Config.VegetTrees.SelectMany(t => new[] { t.PropagationBaseColorBitmap, t.PropagationNormalBitmap }))
+            .Where(id => !string.IsNullOrEmpty(id))
             .ToHashSet();
-        ctx.Config.Assets.RemoveAll(a => !usedAssets.Contains(a.Id));
+        // particle fx reference their bitmaps by asset id somewhere inside the fx json
+        var fxJson = string.Join("\n", ctx.Config.ParticleFx.Select(f => f.Fx?.GetRawText()));
+        ctx.Config.Assets.RemoveAll(a => !usedAssets.Contains(a.Id) && !fxJson.Contains($"\"{a.Id}\""));
+    }
+
+    static bool SameContent(MaterialConfig a, MaterialConfig b)
+    {
+        var x = System.Text.Json.JsonSerializer.SerializeToNode(a)!.AsObject();
+        var y = System.Text.Json.JsonSerializer.SerializeToNode(b)!.AsObject();
+        x.Remove("Name");
+        y.Remove("Name");
+        return x.ToJsonString() == y.ToJsonString();
+    }
+
+    /// <summary>A copy of a tree's TextureSet material with the given collision ids (see GbxMeshConverter.AddCollisionShape).</summary>
+    public static int GetOrAddTreeCollisionMaterial(GbxFbxContext ctx, MaterialConfig treeMaterial, MaterialId physicsId, GameplayId gameplayId)
+    {
+        string baseName = $"{treeMaterial.Name}_Collision_{physicsId}";
+        var existing = ctx.Config.Materials.FirstOrDefault(m => m.Name.StartsWith(baseName) && m.Type == MaterialConfigType.TextureSet
+            && m.PhysicsId == physicsId && (m.GameplayId ?? GameplayId.None) == gameplayId);
+        if (existing is not null)
+            return ctx.Scene.Materials.FindIndex(m => m.Name == existing.Name);
+
+        var config = new MaterialConfig
+        {
+            Name = ctx.UniqueName(baseName),
+            Type = MaterialConfigType.TextureSet,
+            ColorImage = treeMaterial.ColorImage,
+            NormalImage = treeMaterial.NormalImage,
+            RoughnessImage = treeMaterial.RoughnessImage,
+            PhysicsId = physicsId,
+            GameplayId = gameplayId == GameplayId.None ? null : gameplayId,
+        };
+        return AddSceneMaterial(ctx, config);
     }
 
     static int AddSceneMaterial(GbxFbxContext ctx, MaterialConfig config)
@@ -183,10 +232,56 @@ internal static class GbxMaterialConverter
         return config;
     }
 
+    /// <summary>
+    /// Reverse of FbxVegetTreeConverter.ResolveTextureAssets + ItemCompiler.ResolveTextureSet: a tree material. A Gbx
+    /// has the TextureSet with file references relative to the item; FbxGbxConverter's NormalizedItem (before
+    /// ItemCompiler) has the resolved assets. Images are .dds files (ImgFile), bitmaps .Texture.Gbx files (Bitmap).
+    /// </summary>
+    static MaterialConfig ConvertTextureSetMaterial(NormalizedMaterial material, string name, GbxFbxContext ctx)
+    {
+        var config = new MaterialConfig { Name = name, Type = MaterialConfigType.TextureSet };
+        string? Asset(string? path, AssetType type) => path is null ? null : GetOrAddAsset(ctx, path, type);
+
+        if (material.TextureSet is { } textureSet)
+        {
+            var refs = textureSet.References;
+            config.ColorImage = Asset(ctx.ResolveRef(refs.ColorImage.File), AssetType.ImgFile);
+            config.NormalImage = Asset(ctx.ResolveRef(refs.NormalImage.File), AssetType.ImgFile);
+            config.RoughnessImage = Asset(ctx.ResolveRef(refs.RoughnessImage.File), AssetType.ImgFile);
+            config.DiffuseBitmap = Asset(ctx.ResolveRef(refs.U01.File), AssetType.Bitmap);
+            config.NormalBitmap = Asset(ctx.ResolveRef(refs.U02.File), AssetType.Bitmap);
+            config.RoughnessBitmap = Asset(ctx.ResolveRef(refs.U03.File), AssetType.Bitmap);
+            // U09 = material kind (0 bark, 1 leaf cards, 2 bark variant). The physics id itself is not stored in a
+            // texture set; leaf cards have none (old configs derive the kind from it), bark gets any id
+            config.VegetMaterialKind = textureSet.U09;
+            config.PhysicsId = textureSet.U09 == 1 ? null : MaterialId.Concrete;
+        }
+        else if (material.TextureAssets is { } assets)
+        {
+            config.ColorImage = Asset(assets.ColorImage?.Path, assets.ColorImage?.Type ?? AssetType.ImgFile);
+            config.NormalImage = Asset(assets.NormalImage?.Path, assets.NormalImage?.Type ?? AssetType.ImgFile);
+            config.RoughnessImage = Asset(assets.RoughnessImage?.Path, assets.RoughnessImage?.Type ?? AssetType.ImgFile);
+            config.DiffuseBitmap = Asset(assets.DiffuseBitmap?.Path, assets.DiffuseBitmap?.Type ?? AssetType.Bitmap);
+            config.NormalBitmap = Asset(assets.NormalBitmap?.Path, assets.NormalBitmap?.Type ?? AssetType.Bitmap);
+            config.RoughnessBitmap = Asset(assets.RoughnessBitmap?.Path, assets.RoughnessBitmap?.Type ?? AssetType.Bitmap);
+            config.PhysicsId = assets.SurfacePhysicsId;
+            config.GameplayId = assets.SurfaceGameplayId;
+            config.VegetMaterialKind = assets.VegetMaterialKind;
+        }
+        else
+            ctx.Warn($"material '{name}': TextureSet without textures");
+        return config;
+    }
+
     /// <summary>One asset per distinct texture path, id derived from the file name.</summary>
     static string GetOrAddAsset(GbxFbxContext ctx, string userTexture)
     {
         var (path, type) = CustomMaterialUtils.FromUserTexturePath(userTexture);
+        return GetOrAddAsset(ctx, path, type);
+    }
+
+    internal static string GetOrAddAsset(GbxFbxContext ctx, string path, AssetType type)
+    {
         var existing = ctx.Config.Assets.FirstOrDefault(a => a.Type == type && string.Equals(a.Path, path, StringComparison.OrdinalIgnoreCase));
         if (existing is not null)
             return existing.Id;

@@ -14,6 +14,8 @@ namespace TM_GenericMapping.Items.MeshCompilation;
 public class NormalizedItem
 {
     public CGameItemPlacementParam? PlacementParam { get; set; }
+    /// <summary>Parts of the source item that could not be read (parsing a Gbx item), reported as warnings.</summary>
+    public List<string> ParseWarnings { get; } = [];
     public byte[]? IconWebP { get; set; }
     public Color[,]? Icon { get; set; }
     public string Description { get; set; } = string.Empty;
@@ -99,7 +101,15 @@ public record NormalizedTextureAssets(
     NormalizedAsset? NormalBitmap, 
     NormalizedAsset? RoughnessBitmap, 
     MaterialId? SurfacePhysicsId, 
-    GameplayId? SurfaceGameplayId);
+    GameplayId? SurfaceGameplayId,
+    int? VegetMaterialKind = null)
+{
+    /// <summary>TextureSet.U09: explicit kind, else 0 (bark) with a physics id and 1 (leaves) without (old behaviour)</summary>
+    public int ResolvedVegetMaterialKind => VegetMaterialKind ?? (SurfacePhysicsId.HasValue ? 0 : 1);
+
+    /// <summary>bark kinds (0, 2) have a lightmap/unwrap in UV1, leaves (1) keep UV1 as data</summary>
+    public bool VegetHasLightmap => ResolvedVegetMaterialKind != 1;
+}
 public class NormalizedShape
 {
     public Vec3[] Positions { get; set; } = [];

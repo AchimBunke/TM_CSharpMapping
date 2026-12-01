@@ -26,6 +26,9 @@ public sealed partial class ParticleFxJsonWriter
 {
     public IList<string> Warnings { get; } = new List<string>();
 
+    /// <summary>What a named bitmap file reference is written as. Default: its file path.</summary>
+    public Func<string, string>? BitmapReference { get; set; }
+
     const BindingFlags Inst = BindingFlags.Public | BindingFlags.Instance;
     static readonly HashSet<string> SkippedMembers = ["GameVersion", "Chunks", "References", "Id", "Ignore"];
 
@@ -98,7 +101,7 @@ public sealed partial class ParticleFxJsonWriter
             if (typeof(CPlugBitmap).IsAssignableFrom(under) && named)
             {
                 if (refFile is not null)
-                    return refFile.FilePath;
+                    return BitmapReference is null ? refFile.FilePath : BitmapReference(refFile.FilePath);
                 if (SafeGet(get) is not null)
                     Warnings.Add($"{path}: embedded bitmap is not supported, left empty (pick a bitmap asset)");
                 return "";

@@ -89,4 +89,11 @@ public class ImportedLight
     public required string NodeName { get; set; }
     public ImportedLightType Type { get; set; }
     public Matrix4x4 GlobalTransform { get; set; }
+
+    // Preview values for exporters (the converter reads them from the LightConfig): color 0..1, range and spot cone
+    // in degrees. Unset after an import.
+    public Vector3? Color { get; set; }
+    public float? Range { get; set; }
+    public float? SpotInnerAngle { get; set; }
+    public float? SpotOuterAngle { get; set; }
 }

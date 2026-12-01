@@ -98,7 +98,8 @@ internal static class FbxVegetTreeConverter
             Resolve(materialConfig.RoughnessBitmap, nameof(materialConfig.RoughnessBitmap), config, OnFail),
             
             materialConfig.PhysicsId,
-            materialConfig.GameplayId);
+            materialConfig.GameplayId,
+            materialConfig.VegetMaterialKind);
 
         if (failures.Count > 0)
             return ToolResult.Fail<NormalizedTextureAssets>(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.MissingAsset, string.Join("; ", failures));

@@ -78,7 +78,15 @@ public class ItemParser
 
     void ParseMetadata(CGameItemModel item, NormalizedItem normalizedItem)
     {
-        normalizedItem.PlacementParam = item.DefaultPlacement;
+        try
+        {
+            normalizedItem.PlacementParam = item.DefaultPlacement;
+        }
+        catch (Exception e)
+        {
+            // external placement param that GBX.NET can't read (seen with game pack files, e.g. Veget12m8m.PlaceParam.Gbx)
+            normalizedItem.ParseWarnings.Add($"default placement could not be read ({e.Message}), placement left at defaults");
+        }
         normalizedItem.IconWebP = item.IconWebP;
         normalizedItem.Icon = item.Icon;
         normalizedItem.Name = item.Name ?? string.Empty;
@@ -1007,7 +1015,8 @@ public class ItemParser
             // set LOD properties
             if (hasLods)
             {
-                if (!LODUtils.IsVisibleInAllLods(shaded.LodMask, solid2Model.LodMaxDistAtFov90!.Length)) // check if has any lod or always visible
+                // LOD count = distances + 1 (ItemCompiler writes the distances here and counts Length + 1)
+                if (!LODUtils.IsVisibleInAllLods(shaded.LodMask, solid2Model.LodMaxDistAtFov90!.Length + 1)) // check if has any lod or always visible
                 {
                     meshRef.Properties |= MeshProperties.LOD;
                 }
@@ -1296,14 +1305,16 @@ public class ItemParser
                 var meshRef = new MeshRef();
                 meshRef.MaterialKey = materialPoolKey;
 
-                ParseIndexedTriangles(vit, normalizedMaterial, meshRef, material.U09 == 0 ? LightmapMode.Default_1_or_Last : LightmapMode.None, normalizedItem);
+                ParseIndexedTriangles(vit, normalizedMaterial, meshRef, material.U09 != 1 ? LightmapMode.Default_1_or_Last : LightmapMode.None, normalizedItem);
 
                 meshRef.Properties &= ~MeshProperties.Collidable;
 
                 // set LOD properties
                 if (hasLods)
                 {
-                    if (!LODUtils.IsVisibleInAllLods(lodMask, treeModel.LodMaxDists!.Length)) // check if has any lod or always visible
+                    // LOD count = distances + 1 (like ItemCompiler); with Length alone the LOD 0 meshes of a 2-LOD tree
+                    // counted as "visible in all LODs" and were exported into LOD 1 as well (game crashed)
+                    if (!LODUtils.IsVisibleInAllLods(lodMask, treeModel.LodMaxDists!.Length + 1)) // check if has any lod or always visible
                     {
                         meshRef.Properties |= MeshProperties.LOD;
                     }
