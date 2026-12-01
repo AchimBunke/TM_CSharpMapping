@@ -2497,9 +2497,24 @@ public class ItemCompiler
                 {
                     return false;
                 }
+                // Mesh collision only uses the Solid2's first LOD. A collidable mesh missing from it
+                // would lose its collision, so build an explicit shape instead (it contains all LODs).
+                if (!IsInFirstLod(instance.Key, instance.Value))
+                {
+                    return false;
+                }
             }
         }
         return true;
+    }
+
+    // Same mask resolution as the ShadedGeom LodMask (bit 0 = the Solid2's first LOD).
+    bool IsInFirstLod(Guid instanceId, InstanceSettings instance)
+    {
+        var lodMask = compileContext.GuidToRef.TryGetValue(instanceId, out var refBase) && refBase is MeshRef meshRef
+            ? instance.LODMaskOverride ?? meshRef.LODMask
+            : instance.LODMaskOverride ?? 0;
+        return LODUtils.IsVisibleInLod(lodMask, 0);
     }
 
     ToolResult<None> TransformAndMergeStaticObject(CPlugStaticObjectModel target, CPlugStaticObjectModel staticObject, Vector3 position, Quaternion rotation)
