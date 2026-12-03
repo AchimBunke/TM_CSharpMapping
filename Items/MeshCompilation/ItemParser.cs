@@ -26,9 +26,12 @@ public class ItemParser
 
         public Dictionary<int, EntityRef> waypointIndexToEntityRef = new();
         public List<NPlugTrigger_SWaypoint> processedWaypointModels = new();
+        /// <summary>A prefab spawn ent no waypoint trigger took (Start without trigger).</summary>
+        public (Vector3 Position, Quaternion Rotation)? unassignedSpawn;
 
         public void Reset()
         {
+            unassignedSpawn = null;
             nodeRefTable.Clear();
             dynaIndexToEntityRef.Clear();
             processedDynaObjectModels.Clear();
@@ -72,6 +75,12 @@ public class ItemParser
         {
             return ToolResult.Fail(nameof(ItemParser), ErrorCodes.ItemParser.UnsupportedMesh);
         }
+
+        // Start without waypoint trigger: the prefab spawn ent belongs to the item (parsed relative to the root prefab)
+        if (normalizedItem.TriggerlessSpawn is null && parseContext.unassignedSpawn is { } spawn
+            && normalizedItem.WaypointType == EWaypointType.Start
+            && !parseContext.waypointIndexToEntityRef.Values.Any(w => w.WaypointSpawnPosition.HasValue))
+            normalizedItem.TriggerlessSpawn = spawn;
 
         return ToolResult.Success(normalizedItem, nameof(ItemParser));
     }
@@ -379,6 +388,8 @@ public class ItemParser
             normalizedItem.ModelPool.Add(key, model);
             root.Children.Add(new EntityRef() { ModelKey = key });
         }
+        if (triggers.Count == 0 && waypointSpawnPos is { } triggerlessPos && normalizedItem.WaypointType == EWaypointType.Start)
+            normalizedItem.TriggerlessSpawn = (triggerlessPos, waypointSpawnRot ?? Quaternion.Identity);   // Start without trigger
         if (triggers.Count > 0)
         {
             var model = new NormalizedModel()
@@ -975,6 +986,7 @@ public class ItemParser
 
     void ParseSpawnModel(CPlugSpawnModel spawnModel, EntRef entRef)
     {
+        parseContext.unassignedSpawn ??= (entRef.Position.ToVector3(), entRef.Rotation.ToQuaternion());
         foreach(var waypointTrigger in parseContext.waypointIndexToEntityRef.Values)
         {
             if (waypointTrigger.WaypointSpawnPosition.HasValue)
@@ -1449,7 +1461,20 @@ public class ItemParser
 
         // triggerShape
         if (commonItemEntityModel.TriggerShape is null || commonItemEntityModel.TriggerShape is not CPlugSurface surface)
+        {
+            // Start without trigger: SpawnLoc alone is the spawn (rotation stored transposed, see ItemCompiler)
+            if (normalizedItem.WaypointType == EWaypointType.Start)
+            {
+                var spawnLoc = commonItemEntityModel.SpawnLoc;
+                var spawnRotation = Quaternion.CreateFromRotationMatrix(new Matrix4x4(
+                    spawnLoc.XX, spawnLoc.XY, spawnLoc.XZ, 0,
+                    spawnLoc.YX, spawnLoc.YY, spawnLoc.YZ, 0,
+                    spawnLoc.ZX, spawnLoc.ZY, spawnLoc.ZZ, 0,
+                    0, 0, 0, 1));
+                normalizedItem.TriggerlessSpawn = (new Vector3(spawnLoc.TX, spawnLoc.TY, spawnLoc.TZ), Quaternion.Normalize(Quaternion.Conjugate(spawnRotation)));
+            }
             return ToolResult.Success(nameof(ItemParser)); // early return if no triggershape
+        }
 
         bool isWaypoint = normalizedItem.WaypointType != EWaypointType.None;
         var triggerModel = new NormalizedModel()
@@ -1483,8 +1508,15 @@ public class ItemParser
             triggerModel.WaypointType = normalizedItem.WaypointType;
             triggerModel.WaypointNoRespawn = false;
 
-            triggerShapeEntityRef.WaypointSpawnPosition = triggerShapeEntityRef.Position;
-            triggerShapeEntityRef.WaypointSpawnRotation = triggerShapeEntityRef.Rotation;
+            // SpawnLoc rotation is stored transposed (inverse) compared to System.Numerics, see ItemCompiler
+            var loc = commonItemEntityModel.SpawnLoc;
+            var locRotation = Quaternion.CreateFromRotationMatrix(new Matrix4x4(
+                loc.XX, loc.XY, loc.XZ, 0,
+                loc.YX, loc.YY, loc.YZ, 0,
+                loc.ZX, loc.ZY, loc.ZZ, 0,
+                0, 0, 0, 1));
+            triggerShapeEntityRef.WaypointSpawnPosition = new Vector3(loc.TX, loc.TY, loc.TZ);
+            triggerShapeEntityRef.WaypointSpawnRotation = Quaternion.Normalize(Quaternion.Conjugate(locRotation));
         }
         else
         {

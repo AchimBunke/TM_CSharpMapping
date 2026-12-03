@@ -21,6 +21,12 @@ public class NormalizedItem
     public string Description { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public EWaypointType WaypointType { get; set; } = EWaypointType.None;
+    /// <summary>
+    /// Spawn of a Start item without a waypoint trigger (item space). The game accepts a Start that only has a spawn
+    /// (tested in game 2026-12-03 for all three item structures), so the compiler writes the spawn without a trigger.
+    /// Null when the item has a waypoint trigger (its spawn then belongs to the trigger) or no spawn.
+    /// </summary>
+    public (System.Numerics.Vector3 Position, System.Numerics.Quaternion Rotation)? TriggerlessSpawn { get; set; }
 
     public EItemFlags ItemFlags { get; set; } = EItemFlags.None;
 

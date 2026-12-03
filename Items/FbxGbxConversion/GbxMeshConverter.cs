@@ -1,4 +1,4 @@
-using GBX.NET;
+﻿using GBX.NET;
 using System.Numerics;
 using TM_GenericMapping.Common;
 using TM_GenericMapping.Items.FbxGbxConversion.Importing;
@@ -24,6 +24,9 @@ internal static class GbxMeshConverter
         var occurrences = new Dictionary<(int MeshKey, int MaterialKey, Matrix4x4 World, MeshFlags Flags, string? MovingGroup), MeshConfig>();
         var shapeCache = new Dictionary<int, List<int>>();
         Walk(ctx, ctx.Item.Model, null, Matrix4x4.Identity, meshCache, occurrences, shapeCache);
+        // Start without waypoint trigger: its spawn is not attached to a waypoint entity
+        if (ctx.Item.TriggerlessSpawn is { } triggerlessSpawn)
+            AddSocket(ctx, triggerlessSpawn.Position, triggerlessSpawn.Rotation, Matrix4x4.Identity);
         GbxMovingConverter.ResolveParents(ctx);
         GbxVariantConverter.MergeCommon(ctx);
     }
@@ -390,7 +393,7 @@ internal static class GbxMeshConverter
     /// <summary>
     /// The waypoint spawn as a socket node. The forward converter only reads the socket node's transform (its mesh is
     /// ignored), so the mesh is just a small arrow pointing where the car faces, to keep it a visible object in Blender.
-    /// FbxMeshConverter.ConvertSocket rotates the node by +90 degrees around X; undone here. One socket per item.
+    /// FbxMeshConverter.ConvertSocket rotates the node by -90 degrees around X (local); undone here. One socket per item.
     /// </summary>
     static void AddSocket(GbxFbxContext ctx, Vector3 spawnPosition, Quaternion spawnRotation, Matrix4x4 containerWorld)
     {
@@ -401,7 +404,7 @@ internal static class GbxMeshConverter
         if (ctx.Item.WaypointType == EWaypointType.Finish)
             return;
 
-        var nodeRotation = Quaternion.Inverse(Quaternion.CreateFromXRotationDegrees(90)) * spawnRotation;
+        var nodeRotation = spawnRotation * Quaternion.Inverse(Quaternion.CreateFromXRotationDegrees(-90));   // inverse of ConvertSocket
         var local = Matrix4x4.CreateFromQuaternion(nodeRotation);
         local.Translation = spawnPosition;
 

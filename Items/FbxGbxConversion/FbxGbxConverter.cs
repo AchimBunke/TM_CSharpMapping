@@ -1,4 +1,4 @@
-using GBX.NET.Engines.GameData;
+﻿using GBX.NET.Engines.GameData;
 using GBX.NET.Engines.Plug;
 using System.Numerics;
 using TM_GenericMapping.Items.FbxGbxConversion.Importing;
@@ -186,6 +186,22 @@ public class FbxGbxConverter
             out var materials);
         if (res.IsFailure)
             return ToolResult.Fail(res);
+
+        // A Start without waypoint trigger: the socket is the item's spawn on its own (GroupNodes only attaches
+        // sockets to trigger groups)
+        if (config.ItemConfig.Waypoint?.Type == GBX.NET.Engines.GameData.CGameItemModel.EWaypointType.Start
+            && sockets.Count > 0
+            && !groups.Any(g => g.Type == ModelType.Trigger_Waypoint))
+        {
+            var spawnLoc = sockets[0].WaypointSpawnModel!.Loc;
+            item.TriggerlessSpawn = (
+                new Vector3(spawnLoc.TX, spawnLoc.TY, spawnLoc.TZ),
+                Quaternion.CreateFromRotationMatrix(new Matrix4x4(
+                    spawnLoc.XX, spawnLoc.XY, spawnLoc.XZ, 0,
+                    spawnLoc.YX, spawnLoc.YY, spawnLoc.YZ, 0,
+                    spawnLoc.ZX, spawnLoc.ZY, spawnLoc.ZZ, 0,
+                    0, 0, 0, 1)));
+        }
 
         // Root container model that references every group as a child EntityRef.
         var rootModel = new NormalizedModel { Type = ModelType.Container };
@@ -476,7 +492,10 @@ public class FbxGbxConverter
         {
             if (nodeDef.NodeConfig.MeshFlags.HasMeshData())
             {
-                if (nodeDef.Node.MeshIndices.Any(mi => materials[scene.Meshes[mi].MaterialIndex]?.MaterialInstance != null))
+                // triggers need no material (the trigger surface ignores it), other nodes need at least one valid one
+                if (nodeDef.NodeConfig.MeshFlags.IsTrigger() && nodeDef.Node.MeshIndices.Count > 0)
+                    nodesWithMesh.Add(nodeDef);
+                else if (nodeDef.Node.MeshIndices.Any(mi => materials[scene.Meshes[mi].MaterialIndex] is { IsPlaceholder: false }))
                     nodesWithMesh.Add(nodeDef);
             }
         }

@@ -1,4 +1,4 @@
-using GBX.NET;
+﻿using GBX.NET;
 using GBX.NET.Engines.Plug;
 using System.Numerics;
 using TM_GenericMapping.Common;
@@ -223,6 +223,8 @@ internal class FbxMeshConverter
                 {
                     var mesh = scene.Meshes[meshIndex];
                     var material = materials[mesh.MaterialIndex];
+                    if (material.IsPlaceholder && !node.NodeConfig.MeshFlags.IsTrigger())
+                        continue;   // a mesh without a valid material (e.g. an empty material slot) is not exported
                     var cacheKey = (meshIndex, QuantizedMatrix.From(localTransform), material.MaterialInstance);
 
                     if (!meshCache.TryGetValue(cacheKey, out var meshKey))
@@ -407,7 +409,12 @@ internal class FbxMeshConverter
         var scaleMatrix = Matrix4x4.CreateScale(1);
 
         Matrix4x4.Decompose(globalTransform, out _, out var nodeRotation, out var translation);
-        nodeRotation = Quaternion.CreateFromXRotationDegrees(90) * nodeRotation; // fix fbx rotation for socket
+        // the socket model (car fbx) carries a +90 degree X rotation (Blender) for an upright car facing forward, which
+        // is +90 around X in target space too. Undo it in the node's LOCAL frame (applied before the node rotation;
+        // q1 * q2 applies q2 first), so an unrotated car gives an identity spawn like Nadeo's items. The old code
+        // (X90 * node) applied +90 in world space: unrotated cars became 180 deg around X and every user rotation was
+        // conjugated (a sideways tilt became a rotation around the up axis). Verified in game 2026-12-03.
+        nodeRotation = nodeRotation * Quaternion.CreateFromXRotationDegrees(-90);
 
         spawnModel.Loc = Iso4Utils.IsoFromTransform(translation, nodeRotation);
 

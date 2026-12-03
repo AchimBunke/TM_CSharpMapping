@@ -36,6 +36,10 @@ internal class FbxMaterialConverter
                 {
                     return ToolResult.Fail(customMatResult);
                 }
+                var placeholder = CreateEmptyMaterialInstance();
+                placeholder.Name = mat.Name;
+                customMaterial.Add(new MaterialDef(placeholder, null, IsPlaceholder: true));
+                continue;
             }
             customMaterial.Add(customMatResult.Value);
         }

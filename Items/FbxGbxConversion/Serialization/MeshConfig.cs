@@ -325,4 +325,9 @@ public static class MeshFlagsUtils
     {
         return (flags & (MeshFlags.Socket | MeshFlags.Skip)) == 0;
     }
+
+    public static bool IsTrigger(this MeshFlags flags)
+    {
+        return (flags & (MeshFlags.TriggerWaypoint | MeshFlags.TriggerEffect)) != 0;
+    }
 }

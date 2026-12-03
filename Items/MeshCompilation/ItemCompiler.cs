@@ -166,7 +166,7 @@ public class ItemCompiler
             itemTemplate.EntityModel = rootEntResult.Value;
 
             FinalizeKinematicConstraints(itemTemplate);
-            FinalizeWaypoints(itemTemplate);
+            FinalizeWaypoints(itemTemplate, item);
             FinalizePodium(itemTemplate, item);
         }
 
@@ -1681,9 +1681,9 @@ public class ItemCompiler
         }
     }
 
-    void FinalizeWaypoints(CGameItemModel itemModel)
+    void FinalizeWaypoints(CGameItemModel itemModel, NormalizedItem item)
     {
-        if (compileContext.PendingWaypoints.Count == 0)
+        if (compileContext.PendingWaypoints.Count == 0 && item.TriggerlessSpawn is null)
             return;
 
         if (itemModel.EntityModel is NPlugItem_SVariantList variantList)
@@ -1693,13 +1693,29 @@ public class ItemCompiler
                 if (v.EntityModel is CPlugPrefab prefab)
                 {
                     FinalizeKinematicWaypoints(prefab);
+                    AddTriggerlessSpawn(prefab, item);
                 }
             }
         }
         else if (itemModel.EntityModel is CPlugPrefab prefab)
         {
             FinalizeKinematicWaypoints(prefab);
+            AddTriggerlessSpawn(prefab, item);
         }
+    }
+
+    /// <summary>Start without waypoint trigger: only a spawn ent in the root prefab (valid in game, tested 2026-12-03).</summary>
+    void AddTriggerlessSpawn(CPlugPrefab prefab, NormalizedItem item)
+    {
+        if (item.TriggerlessSpawn is not { } spawn)
+            return;
+        if (FlattenEnts(prefab).Any(e => e.entRef.Model is CPlugSpawnModel))
+            return;
+        var entRef = GbxItemUtils.CreateEntRef();
+        entRef.Model = GbxItemUtils.CreateSpawnModel();
+        entRef.Position = spawn.Position;
+        entRef.Rotation = spawn.Rotation;
+        prefab.Ents = [.. prefab.Ents ?? [], entRef];
     }
 
     void FinalizeKinematicWaypoints(CPlugPrefab root)
@@ -1888,7 +1904,8 @@ public class ItemCompiler
         }
         else
         {
-            item.WaypointType = EWaypointType.None;
+            // a Start may have only a spawn and no waypoint trigger
+            item.WaypointType = normalizedItem.TriggerlessSpawn is not null ? EWaypointType.Start : EWaypointType.None;
         }
     }
 
@@ -1907,6 +1924,16 @@ public class ItemCompiler
 
         var context = new CrystalCompileContext(new(), new(), new(), new(), GbxItemUtils.CreateErrorMat());
         BuildEntityCrystal(item, entity, Vector3.Zero, Quaternion.Identity, buildSettings, context);
+
+        // Start without trigger: a spawn layer without trigger layer (valid in game, tested 2026-12-03)
+        if (item.TriggerlessSpawn is { } triggerlessSpawn && !context.Layers.Any(l => l is CPlugCrystal.SpawnPositionLayer))
+        {
+            var spawnLayer = BuildSpawnLayer(triggerlessSpawn.Position, triggerlessSpawn.Rotation);
+            spawnLayer.Mask = context.Layers.Select(l => new CPlugCrystal.PartInLayer { GroupIndex = 0, LayerId = l.LayerId }).ToArray();
+            spawnLayer.LayerId = $"Layer{context.Layers.Count}";
+            spawnLayer.LayerName = "Spawn Position";
+            context.Layers.Add(spawnLayer);
+        }
 
         CPlugCrystal crystal = GbxTemplateLibrary.CreateCPlugCrystalTemplate().Value;
         crystal.Layers = context.Layers;
@@ -2276,17 +2303,18 @@ public class ItemCompiler
 
     CPlugCrystal.SpawnPositionLayer BuildSpawnLayer(ClusterSettings cluster, Vector3 parentPosition, Quaternion parentRotation)
     {
+        var localSpawnRotation = cluster.WaypointSpawnRotation.HasValue ? cluster.WaypointSpawnRotation.Value : Quaternion.Identity;
+        var localSpawnPosition = cluster.WaypointSpawnPosition.HasValue ? cluster.WaypointSpawnPosition.Value : Vector3.Zero;
+        return BuildSpawnLayer(parentPosition + Vector3.Transform(localSpawnPosition, parentRotation), parentRotation * localSpawnRotation);
+    }
+
+    static CPlugCrystal.SpawnPositionLayer BuildSpawnLayer(Vector3 globalSpawnPosition, Quaternion globalSpawnRotation)
+    {
         var layer = new CPlugCrystal.SpawnPositionLayer();
         layer.Ver = 2;
         layer.CrystalEnabled = false;
         layer.ModifierVersion = 0;
         layer.SpawnPositionVersion = 1;
-
-        var localSpawnRotation = cluster.WaypointSpawnRotation.HasValue ? cluster.WaypointSpawnRotation.Value : Quaternion.Identity;
-        var localSpawnPosition = cluster.WaypointSpawnPosition.HasValue ? cluster.WaypointSpawnPosition.Value : Vector3.Zero;
-
-        var globalSpawnRotation = parentRotation * localSpawnRotation;
-        var globalSpawnPosition = parentPosition + Vector3.Transform(localSpawnPosition, parentRotation);
 
         var pitchYawRoll = globalSpawnRotation.ToPitchYawRoll();
         layer.HorizontalAngle = pitchYawRoll.Y * MathUtils.Rad2Deg;
@@ -2450,8 +2478,15 @@ public class ItemCompiler
             if(compileContext.PendingWaypoints.Count(pw=>pw.Value.SpawnPosition.HasValue) > 0)
             {
                 var pendingWaypoint = compileContext.PendingWaypoints.First(pw=>pw.Value.SpawnPosition.HasValue);
-                waypointSpawn = Iso4Utils.IsoFromTransform(pendingWaypoint.Value.SpawnPosition!.Value!, pendingWaypoint.Value.SpawnRotation!.Value!);
+                // the game reads SpawnLoc's rotation transposed (= inverse) compared to the prefab spawn quaternion and the
+                // crystal spawn angles (tested in game 2026-12-03: yaw/pitch/roll came out mirrored), so write the inverse
+                waypointSpawn = Iso4Utils.IsoFromTransform(pendingWaypoint.Value.SpawnPosition!.Value!, Quaternion.Conjugate(pendingWaypoint.Value.SpawnRotation!.Value!));
             }
+        }
+        else if (item.TriggerlessSpawn is { } triggerlessSpawn)
+        {
+            // Start without trigger: SpawnLoc only, TriggerShape stays null (valid in game, tested 2026-12-03)
+            waypointSpawn = Iso4Utils.IsoFromTransform(triggerlessSpawn.Position, Quaternion.Conjugate(triggerlessSpawn.Rotation));
         }
         //commonEntityModel.GetChunk<CGameCommonItemEntityModel.Chunk2E027000>().U03 = waypointSpawn;
 
