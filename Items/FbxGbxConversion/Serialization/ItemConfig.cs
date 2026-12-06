@@ -308,11 +308,15 @@ public class IconBadgeConfig
     [JsonPropertyName("Physics")]
     public bool Physics { get; set; } = true;
     /// <summary>
-    /// Fixed physics badge (physics_&lt;name&gt;.png, e.g. "Ice", see IconBadgeRenderer.PhysicsBadges), drawn even when
-    /// <see cref="Physics"/> is off. Null or empty: the badge is chosen from the materials.
+    /// Fixed physics badges (physics_&lt;name&gt;.png, e.g. "Ice", see IconBadgeRenderer.PhysicsBadges), bottom one
+    /// first, at most <see cref="IconBadgeRenderer.MaxPhysicsBadges"/>. Drawn even when <see cref="Physics"/> is off.
+    /// Null: chosen from the materials. Empty: no physics badge.
     /// </summary>
-    [JsonPropertyName("PhysicsIcon")]
-    public string? PhysicsIcon { get; set; } = null;
+    [JsonPropertyName("PhysicsIcons")]
+    public List<string>? PhysicsIcons { get; set; } = null;
+    /// <summary>How many physics badges are chosen from the materials (stacked up the left edge), 1 to 4.</summary>
+    [JsonPropertyName("MaxPhysics")]
+    public int MaxPhysics { get; set; } = 1;
     /// <summary>
     /// Library materials (by Link name, '*' wildcard) whose own surface gets a physics badge without a PhysicsId
     /// override. Materials with an override (PhysicsId set, custom materials) always count.

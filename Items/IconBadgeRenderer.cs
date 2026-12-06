@@ -14,6 +14,7 @@ namespace TM_GenericMapping.Items;
 /// <code>
 /// [waypoint]        [..][..][..][..]   top row, 12px, right to left by priority, "+" when full
 ///
+/// [physics]                            left edge: up to 4 physics badges, stacked from the bottom up
 /// [physics/ghost] [ 50% ] [ effect ]   bottom: 12px badge, scale text, 24px gameplay effect(s)
 /// </code>
 /// Up to <see cref="MaxEffects"/> different effects share the effect square as pie slices (halves, thirds, quarters).
@@ -28,6 +29,8 @@ public static class IconBadgeRenderer
     const int EffectSize = 24;   // sprite size of icons-24.png, also used by ItemEffectVariantCreator
     const string EffectSheetFile = "icons-24.png";
     const int MaxEffects = 4;
+    /// <summary>Physics badges stacked up the left edge, at most (4 end 1px below the waypoint badge).</summary>
+    public const int MaxPhysicsBadges = 4;
 
     /// <summary>
     /// Physics badges by priority, highest first: an item showing several surfaces gets the badge of its most
@@ -38,17 +41,20 @@ public static class IconBadgeRenderer
         ("TechSuperMagnetic", [CPlugSurface.MaterialId.TechSuperMagnetic]),
         ("TechMagnetic", [CPlugSurface.MaterialId.TechMagnetic, CPlugSurface.MaterialId.TechMagneticAccel]),
         ("Ice", [CPlugSurface.MaterialId.Ice, CPlugSurface.MaterialId.RoadIce]),
-        ("Snow", [CPlugSurface.MaterialId.Snow]),
         ("Water", [CPlugSurface.MaterialId.Water]),
         ("Wood", [CPlugSurface.MaterialId.Wood, CPlugSurface.MaterialId.SlidingWood]),
         ("Dirt", [CPlugSurface.MaterialId.Dirt, CPlugSurface.MaterialId.DirtRoad, CPlugSurface.MaterialId.WetDirtRoad]),
-        ("Sand", [CPlugSurface.MaterialId.Sand]),
-        ("GrassPenalty", [CPlugSurface.MaterialId.Grass, CPlugSurface.MaterialId.WetGrass]),   // slow grass: Penalty, deco hills
         ("Grass", [CPlugSurface.MaterialId.Green]),                                            // drivable grass: PlatformGrass, CustomGrass
         ("Plastic", [CPlugSurface.MaterialId.Plastic]),
         ("Asphalt", [CPlugSurface.MaterialId.Asphalt, CPlugSurface.MaterialId.WetAsphalt, CPlugSurface.MaterialId.RoadSynthetic]),
         ("Concrete", [CPlugSurface.MaterialId.Concrete, CPlugSurface.MaterialId.Pavement, CPlugSurface.MaterialId.WetPavement,
                       CPlugSurface.MaterialId.PavementStair, CPlugSurface.MaterialId.Rock, CPlugSurface.MaterialId.Stone]),
+        ("Snow", [CPlugSurface.MaterialId.Snow]),
+        ("Sand", [CPlugSurface.MaterialId.Sand]),
+        ("GrassPenalty", [CPlugSurface.MaterialId.Grass, CPlugSurface.MaterialId.WetGrass]),   // slow grass: Penalty, deco hills
+        
+       
+        
     ];
 
     /// <summary>
@@ -111,16 +117,23 @@ public static class IconBadgeRenderer
         int freeLeft = 0;
         int freeRight = width;
 
-        // bottom-left: a fixed physics badge, else ghost (nothing collides), else the item's most special surface
-        string? bottomLeft = null;
-        if (!string.IsNullOrWhiteSpace(options.PhysicsIcon))
-            bottomLeft = $"physics_{options.PhysicsIcon.Trim()}.png";
+        // left edge, from the bottom up: fixed physics badges, else ghost (nothing collides), else the item's most special surfaces
+        List<string> leftBadges = [];
+        if (options.PhysicsIcons is not null)
+            leftBadges = options.PhysicsIcons.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => $"physics_{n.Trim()}.png").ToList();
         else if (options.Ghost && IsGhost(config))
-            bottomLeft = "ghost.png";
-        else if (options.Physics && GetPhysicsBadge(config, library) is { } physics)
-            bottomLeft = $"physics_{physics}.png";
-        if (bottomLeft is not null && DrawBadge(icon, bottomLeft, 0, height - BadgeSize, BadgeSize, dir))
-            freeLeft = BadgeSize + BadgeGap;
+            leftBadges = ["ghost.png"];
+        else if (options.Physics)
+            leftBadges = GetPhysicsBadges(config, library).Take(Math.Clamp(options.MaxPhysics, 1, MaxPhysicsBadges)).Select(n => $"physics_{n}.png").ToList();
+        int stackTop = height - BadgeSize;
+        foreach (var badge in leftBadges.Take(MaxPhysicsBadges))
+        {
+            if (!DrawBadge(icon, badge, 0, stackTop, BadgeSize, dir))
+                continue;
+            if (stackTop == height - BadgeSize)
+                freeLeft = BadgeSize + BadgeGap;   // only the bottom badge shares the row with the scale text
+            stackTop -= BadgeSize + BadgeGap;
+        }
 
         // bottom-right: gameplay effects, triggers first, then surfaces
         if (options.Effect && DrawEffects(icon, GetEffects(config), dir))
@@ -199,12 +212,12 @@ public static class IconBadgeRenderer
         => config.Attachments.Any(a => a.Options.Any(o => o.TryGetValue("Type", out var value) && string.Equals(value?.Trim(), type, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
-    /// The highest priority <see cref="PhysicsBadges"/> entry among the item's surfaces. A surface counts when the
-    /// material overrides it (PhysicsId: physics picked for a linked material, custom materials, texture sets) or,
-    /// without an override, when it's a library material matching <see cref="IconBadgeConfig.PhysicsMaterials"/>
-    /// (its surface then comes from the library).
+    /// The item's <see cref="PhysicsBadges"/> entries by priority, highest first. A surface counts when the material
+    /// overrides it (PhysicsId: physics picked for a linked material, custom materials, texture sets) or, without an
+    /// override, when it's a library material matching
+    /// <see cref="IconBadgeConfig.PhysicsMaterials"/> (its surface then comes from the library).
     /// </summary>
-    public static string? GetPhysicsBadge(ItemConfig config, DMaterialLibrary? library)
+    public static List<string> GetPhysicsBadges(ItemConfig config, DMaterialLibrary? library)
     {
         var patterns = config.IconBadges?.PhysicsMaterials ?? [];
         var surfaces = new HashSet<CPlugSurface.MaterialId>();
@@ -218,7 +231,7 @@ public static class IconBadgeRenderer
                      && Enum.TryParse<CPlugSurface.MaterialId>(libraryMaterial.SurfaceIdValue, out var surface))
                 surfaces.Add(surface);
         }
-        return PhysicsBadges.FirstOrDefault(b => b.Surfaces.Any(surfaces.Contains)).Name;
+        return PhysicsBadges.Where(b => b.Surfaces.Any(surfaces.Contains)).Select(b => b.Name).ToList();
     }
 
     // library aliases: Stadium_RoadTech = RoadTech
