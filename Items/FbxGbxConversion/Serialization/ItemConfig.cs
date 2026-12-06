@@ -1,4 +1,4 @@
-using GBX.NET;
+﻿using GBX.NET;
 using GBX.NET.Engines.GameData;
 using GBX.NET.Engines.Meta;
 using GBX.NET.Engines.Plug;
@@ -112,6 +112,11 @@ public class ItemConfig
     {
         get; set;
     }
+
+    /// <summary>Optional. Small badges drawn onto the icon (waypoint, moving, effect, scale, ...). Null = no badges.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonPropertyName("IconBadges")]
+    public IconBadgeConfig? IconBadges { get; set; } = null;
 
     [JsonPropertyName("ConversionOptions")]
     [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -264,6 +269,60 @@ public class InstanceCollectionConfig
     [JsonPropertyName("Instances")]
     public List<string> Instances { get; set; } = new List<string>();
 
+}
+/// <summary>Which badges <see cref="IconBadgeRenderer"/> draws onto the icon. One toggle per badge type.</summary>
+public class IconBadgeConfig
+{
+    [JsonPropertyName("Enabled")]
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Optional folder with replacement badge PNGs (same file names as Templates/IconBadges). Missing files use the built-in ones.</summary>
+    [JsonPropertyName("Directory")]
+    public string? Directory { get; set; } = null;
+
+    [JsonPropertyName("Waypoint")]
+    public bool Waypoint { get; set; } = true;
+    [JsonPropertyName("Variant")]
+    public bool Variant { get; set; } = true;
+    [JsonPropertyName("Moving")]
+    public bool Moving { get; set; } = true;
+    [JsonPropertyName("Podium")]
+    public bool Podium { get; set; } = true;
+    [JsonPropertyName("Spectator")]
+    public bool Spectator { get; set; } = true;
+    /// <summary>Placement class with an attachment setup (size group, compatible groups) or patch layouts.</summary>
+    [JsonPropertyName("Placement")]
+    public bool Placement { get; set; } = true;
+    [JsonPropertyName("ParticleFx")]
+    public bool ParticleFx { get; set; } = true;
+    [JsonPropertyName("Lights")]
+    public bool Lights { get; set; } = true;
+    [JsonPropertyName("VegetTree")]
+    public bool VegetTree { get; set; } = true;
+    [JsonPropertyName("Embedded")]
+    public bool Embedded { get; set; } = true;
+    [JsonPropertyName("Lods")]
+    public bool Lods { get; set; } = true;
+    [JsonPropertyName("Effect")]
+    public bool Effect { get; set; } = true;
+    [JsonPropertyName("Physics")]
+    public bool Physics { get; set; } = true;
+    /// <summary>
+    /// Fixed physics badge (physics_&lt;name&gt;.png, e.g. "Ice", see IconBadgeRenderer.PhysicsBadges), drawn even when
+    /// <see cref="Physics"/> is off. Null or empty: the badge is chosen from the materials.
+    /// </summary>
+    [JsonPropertyName("PhysicsIcon")]
+    public string? PhysicsIcon { get; set; } = null;
+    /// <summary>
+    /// Library materials (by Link name, '*' wildcard) whose own surface gets a physics badge without a PhysicsId
+    /// override. Materials with an override (PhysicsId set, custom materials) always count.
+    /// </summary>
+    [JsonPropertyName("PhysicsMaterials")]
+    public List<string> PhysicsMaterials { get; set; } = ["Custom*", "Road*", "Platform*", "Penalty"];
+    [JsonPropertyName("Ghost")]
+    public bool Ghost { get; set; } = true;
+    [JsonPropertyName("Scale")]
+    public bool Scale { get; set; } = true;
 }
 public class ScaleConfig
 {

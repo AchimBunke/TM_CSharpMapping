@@ -1,22 +1,12 @@
 ﻿using GBX.NET;
 using GBX.NET.Engines.GameData;
 using GBX.NET.Engines.Plug;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using TM_GenericMapping.Messaging;
 using TM_GenericMapping.Templating;
 
 namespace TM_GenericMapping.Items;
 public class ItemEffectVariantCreator
 {
-    const int effectIconSize = 24;
-
-    Image<Rgba32> effectIconImage;
-    public ItemEffectVariantCreator()
-    {
-        var stream = TemplateLoader.GetTemplate("icons-24.png");
-        effectIconImage = Image.Load<Rgba32>(stream);
-    }
 
     public ToolResult<(Stream itemStream, LegacyGameplayId gameplayId)[]> CreateAllGameplayVariants(Stream itemTemplateStream)
     {
@@ -78,23 +68,12 @@ public class ItemEffectVariantCreator
     }
     void ChangeIcon(CGameItemModel item, LegacyGameplayId gameplayId)
     {
-        var icon = item.Icon;
+        var icon = item.Icon ?? IconCodec.DecodeWebP(item.IconWebP);
         if (icon == null)
             return;
-        var iconSize = icon.GetLength(0);
-        var effectIconOffset = GameplayIdToIconOffset(gameplayId);
-        if (effectIconOffset < 0)
-            return;
-        for (int y = 0; y < effectIconSize; ++y)
-        {
-            for (int x = 0; x < effectIconSize; ++x)
-            {
-                var pixelColorRgba = effectIconImage[effectIconOffset + effectIconSize - x - 1, effectIconSize - y - 1];
-                var pixelColor = new GBX.NET.Color(pixelColorRgba.R, pixelColorRgba.G, pixelColorRgba.B, pixelColorRgba.A);
-                icon[iconSize - x - 1, iconSize - y - 1] = pixelColor;
-            }
-        }
-
+        // always stamped, independent of the IconBadges toggles: it's how the variants are told apart
+        IconBadgeRenderer.DrawEffect(icon, gameplayId);
+        ChunkSafeItemOperations.SetIcon(item, icon, null);   // re-encodes the WebP
     }
     void ChangeName(CGameItemModel item, LegacyGameplayId gameplayId)
     {
@@ -124,7 +103,6 @@ public class ItemEffectVariantCreator
         newName = name;
         return false;
     }
-    int GameplayIdToIconOffset(LegacyGameplayId gameplayId) => ((int)gameplayId) * effectIconSize;
 
     public string GameplayIdToDisplayString(LegacyGameplayId gameplayId) => gameplayId switch
     {

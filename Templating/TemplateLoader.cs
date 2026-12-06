@@ -26,6 +26,11 @@ public static class TemplateLoader
         return assembly.GetManifestResourceStream(name)
             ?? throw new InvalidOperationException($"Embedded template not found: {name}");
     }
+    public static Stream? TryGetTemplate(string fileName)
+    {
+        var assembly = typeof(TemplateLoader).Assembly;
+        return assembly.GetManifestResourceStream($"{assembly.GetName().Name}.Templates.{fileName}");
+    }
 }
 
 public static class GbxTemplateLibrary

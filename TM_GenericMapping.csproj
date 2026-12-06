@@ -43,6 +43,7 @@
   
   <ItemGroup>
     <EmbeddedResource Include="Templates\icons-24.png" />
+    <EmbeddedResource Include="Templates\IconBadges\*.png" />
   </ItemGroup>
 
   <ItemGroup>

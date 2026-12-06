@@ -426,6 +426,8 @@ public class FbxGbxConverter
     void SetMetaData(NormalizedItem item, FbxGbxConversionInput config)
     {
         item.Icon = FbxIconLoader.LoadIcon(config);
+        if (item.Icon is not null)
+            IconBadgeRenderer.AddBadges(item.Icon, config.ItemConfig, config.MaterialLibrary);   // after the resize to 64px, so the pixel art stays sharp
         item.Name = !string.IsNullOrWhiteSpace(config.ItemConfig.Name) ? config.ItemConfig.Name! : "Unnamed Item";
         item.Description = !string.IsNullOrWhiteSpace(config.ItemConfig.Description) ? config.ItemConfig.Description! : "No Description";
         item.WaypointType = config.ItemConfig.Waypoint?.Type ?? GBX.NET.Engines.GameData.CGameItemModel.EWaypointType.None;

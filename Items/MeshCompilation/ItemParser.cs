@@ -97,7 +97,7 @@ public class ItemParser
             normalizedItem.ParseWarnings.Add($"default placement could not be read ({e.Message}), placement left at defaults");
         }
         normalizedItem.IconWebP = item.IconWebP;
-        normalizedItem.Icon = item.Icon;
+        normalizedItem.Icon = item.Icon ?? IconCodec.DecodeWebP(item.IconWebP);
         normalizedItem.Name = item.Name ?? string.Empty;
         normalizedItem.Description = item.Description ?? string.Empty;
         normalizedItem.WaypointType = item.WaypointType;

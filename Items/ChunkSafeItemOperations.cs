@@ -10,8 +10,16 @@ public static class ChunkSafeItemOperations
     public static void NullifyIcon(CGameItemModel item)
         => SetIcon(item, null, null);
     
+    /// <summary>
+    /// Sets the icon. A pixel icon is stored as WebP instead, like the game's own items: raw pixel icons don't
+    /// show for prefab items in game. Read it back with <see cref="IconCodec.DecodeWebP"/>.
+    /// </summary>
     public static void SetIcon(CGameItemModel item, GBX.NET.Color[,]? icon, byte[]? iconWebP)
     {
+        if (icon is not null && iconWebP is null)
+            iconWebP = IconCodec.EncodeWebP(icon);
+        if (iconWebP is not null)
+            icon = null;   // the file holds only one of them (the WebP), keep the node the same as what's saved
         item.Icon = icon;
         item.IconWebP = iconWebP;
 
