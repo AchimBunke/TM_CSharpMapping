@@ -61,6 +61,19 @@ internal static class GbxMeshConverter
                 string? movingGroup = model.Type == ModelType.Dynamic && entity is not null
                     ? GbxMovingConverter.GetOrAddMovingGroup(ctx, entity, world)
                     : null;
+                if (model.SourcePartFiles.Count > 0)
+                {
+                    // a shared part: an instance of it, its content is converted once on its own (GbxPartConverter)
+                    GbxPartConverter.AddInstance(ctx, model, world, movingGroup);
+                    if (model.SourcePartFiles.Count == 1)   // the shape is the model's own (only the mesh is external)
+                    {
+                        var ownCollision = new ModelCollision(ctx.Item, model, ModelCollision.CollisionRole(movingGroup is not null));
+                        foreach (var shapeRef in model.Shapes)
+                            AddCollisionShape(ctx, shapeRef, world, ownCollision, movingGroup);
+                    }
+                    GbxLightConverter.AddLights(ctx, model, world);
+                    break;
+                }
                 int firstConfig = ctx.Config.Meshes.Count;
                 var collision = new ModelCollision(ctx.Item, model, ModelCollision.CollisionRole(movingGroup is not null));
                 foreach (var meshRef in model.Meshes)
@@ -114,10 +127,10 @@ internal static class GbxMeshConverter
                         continue;
                     string variant = GbxVariantConverter.AddVariant(ctx, model.Variants[i], i);
                     int firstMesh = ctx.Config.Meshes.Count, firstLight = ctx.Config.Lights.Count, firstAttachment = ctx.Config.Attachments.Count,
-                        firstFx = ctx.Config.ParticleFx.Count;
+                        firstFx = ctx.Config.ParticleFx.Count, firstInstance = ctx.Config.Instances.Count;
                     occurrences.Clear(); // LOD-split copies are merged within a variant only
                     Walk(ctx, variantModel, null, world, meshCache, occurrences, shapeCache);
-                    GbxVariantConverter.TagVariant(ctx, variant, firstMesh, firstLight, firstAttachment, firstFx);
+                    GbxVariantConverter.TagVariant(ctx, variant, firstMesh, firstLight, firstAttachment, firstFx, firstInstance);
                 }
                 break;
 
@@ -208,6 +221,20 @@ internal static class GbxMeshConverter
     {
         var material = ctx.Item.MaterialPool[meshRef.MaterialKey];
         var mesh = ctx.Item.MeshPool[meshRef.MeshKey];
+        if (material.ExternalMaterialFile is not null)
+        {
+            // external game material (Nadeo items): the ids are unknown, the claimed collision triangles tell them
+            if (!meshRef.Properties.HasFlag(MeshProperties.Collidable) || !collision.TryClaim(mesh, null, null, out var claimed))
+                return false;
+            string name = ctx.Scene.Materials[sceneMaterial].Name;
+            var linkConfig = ctx.Config.Materials.First(m => m.Name == name);
+            var library = ctx.MaterialLibrary.Materials.GetValueOrDefault(linkConfig.Link);
+            if (library is null || library.SurfaceId != claimed!.Value.PhysicsId)
+                linkConfig.PhysicsId = claimed!.Value.PhysicsId;
+            if (library is null || library.GameplayId != claimed.Value.GameplayId)
+                linkConfig.GameplayId = claimed.Value.GameplayId;
+            return true;
+        }
         if (material.MaterialUserInst is { } userInst)
             return userInst.SurfacePhysicId != MaterialId.NotCollidable
                 && collision.TryClaim(mesh, userInst.SurfacePhysicId, userInst.SurfaceGameplayId, out _);

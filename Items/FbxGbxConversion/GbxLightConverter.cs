@@ -109,6 +109,7 @@ internal static class GbxLightConverter
         {
             case GxLightSpot spot:
                 config.Type = MeshCompilation.LightType.Spot;
+                config.SpotLightCount = Math.Max(1, (int)spot.SubLightCountX);
                 config.SpotInnerAngle = spot.AngleInner;
                 config.SpotOuterAngle = spot.AngleOuter;
                 config.SpotEmissionRadius = spot.EmittingRadius;
@@ -123,6 +124,21 @@ internal static class GbxLightConverter
                 ctx.Warn($"light '{name}': {gxLight.GetType().Name} lights are not converted, skipped");
                 return null;
         }
+
+        // the animation image is an external file next to the item (an embedded image can't be written back)
+        var imageAnim = plugLight.References.ImageAnim;
+        if (ctx.ResolveRef(imageAnim.File) is { } imagePath)
+        {
+            config.Animation = new LightAnimationConfig
+            {
+                Image = GbxMaterialConverter.GetOrAddAsset(ctx, imagePath, AssetType.ImgFile),
+                Timer = plugLight.AnimTimerName ?? "",
+                PeriodMin = plugLight.AnimPeriodMin,
+                PeriodMax = plugLight.AnimPeriodMax,
+            };
+        }
+        else if (imageAnim.Node is not null)
+            ctx.Warn($"light '{name}': embedded animation image is not imported");
         return config;
     }
 

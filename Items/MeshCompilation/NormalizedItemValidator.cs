@@ -140,6 +140,10 @@ public static class NormalizedItemValidator
                 if (model.FxSystem is null)
                     return ToolResult.Fail(nameof(NormalizedItemValidator), ErrorCodes.NormalizedItemValidator.ValidationError, $"ParticleFx Model must have an FxSystem");
                 break;
+            case ModelType.ExternalPart:
+                if (model.PartFiles.Count == 0)
+                    return ToolResult.Fail(nameof(NormalizedItemValidator), ErrorCodes.NormalizedItemValidator.ValidationError, $"ExternalPart Model must reference part files");
+                break;
         }
         return ToolResult.Success(nameof(NormalizedItemValidator));
     }

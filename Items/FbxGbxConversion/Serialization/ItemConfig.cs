@@ -269,6 +269,13 @@ public class InstanceCollectionConfig
     [JsonPropertyName("Instances")]
     public List<string> Instances { get; set; } = new List<string>();
 
+    /// <summary>
+    /// Asset ids (<see cref="AssetType.Part"/>) of the shared part files this collection was exported to. Set: instances
+    /// of the collection reference these files instead of embedding the collection (the meshes/lights/fx lists above
+    /// are then unused). Empty: embedded as usual.
+    /// </summary>
+    [JsonPropertyName("PartFiles")]
+    public List<string> PartFiles { get; set; } = new List<string>();
 }
 /// <summary>Which badges <see cref="IconBadgeRenderer"/> draws onto the icon. One toggle per badge type.</summary>
 public class IconBadgeConfig
@@ -806,6 +813,22 @@ public class LightConfig
     [JsonPropertyName("Advanced")]
     public AdvancedLightConfig? Advanced { get; set; }
 
+    /// <summary>Brightness/colour animation from an image strip; null = not animated.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonPropertyName("Animation")]
+    public LightAnimationConfig? Animation { get; set; }
+
+    /// <summary>
+    /// Spot only: number of spots side by side inside the cone (GxLightSpot.SubLightCountX), spread by
+    /// SpotEmissionRadius. Tested in game: SubLightCountY only makes the light brighter, so it stays 1.
+    /// </summary>
+    [JsonPropertyName("SpotLightCount")]
+    public int SpotLightCount { get; set; } = 1;
+
+    /// <summary>Animation and sub lights only exist on a full CPlugLight, not on the simple light user model.</summary>
+    [JsonIgnore]
+    public bool RequiresPlugLight => Advanced is not null || Animation is not null || SpotLightCount > 1;
+
 
     public LightConfig Clone()
     {
@@ -824,6 +847,8 @@ public class LightConfig
             SpotOuterAngle = this.SpotOuterAngle,
             SpotEmissionRadius = this.SpotEmissionRadius,
             SpotEmissionLength = this.SpotEmissionLength,
+            SpotLightCount = this.SpotLightCount,
+            Animation = this.Animation?.Clone(),
             Advanced = this.Advanced != null ? new AdvancedLightConfig
             {
                 LightingEnabled = this.Advanced.LightingEnabled,
@@ -835,6 +860,40 @@ public class LightConfig
             } : null
         };
     }
+}
+
+/// <summary>
+/// CPlugLight.ImageAnim: the game multiplies the light (colour x intensity) with the image, read left -> right over
+/// time. Verified in game: only the bottom row counts, the width must be a power of two (other widths stay static),
+/// no alpha channel (RGBA never animates), one period covers 512 px of an RGB image (2048 px of a gray one).
+/// </summary>
+public class LightAnimationConfig
+{
+    /// <summary>Asset id (see ItemConfig.Assets) of an ImgFile asset (.tga / .png).</summary>
+    [JsonPropertyName("Image")]
+    public string Image { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Game timer name (CPlugLight.AnimTimerName). Tested: RaceTime holds during the countdown and restarts on
+    /// respawn, GameTime keeps running, TurboRoulette resets on respawn; other/unknown names behave like GameTime.
+    /// </summary>
+    [JsonPropertyName("Timer")]
+    public string Timer { get; set; } = "RaceTime";
+
+    /// <summary>Seconds per pass; each placed copy picks a random period between min and max.</summary>
+    [JsonPropertyName("PeriodMin")]
+    public float PeriodMin { get; set; } = 1;
+
+    [JsonPropertyName("PeriodMax")]
+    public float PeriodMax { get; set; } = 1;
+
+    public LightAnimationConfig Clone() => new()
+    {
+        Image = Image,
+        Timer = Timer,
+        PeriodMin = PeriodMin,
+        PeriodMax = PeriodMax,
+    };
 }
 
 public class AdvancedLightConfig

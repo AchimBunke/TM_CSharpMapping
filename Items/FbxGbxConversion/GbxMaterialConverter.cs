@@ -1,4 +1,4 @@
-using GBX.NET.Engines.Plug;
+﻿using GBX.NET.Engines.Plug;
 using System.Drawing;
 using System.Numerics;
 using TM_GenericMapping.Items.FbxGbxConversion.Importing;
@@ -34,6 +34,8 @@ internal static class GbxMaterialConverter
                 }
                 config.Name = ctx.UniqueName(material.Name);
             }
+            else if (material.ExternalMaterialFile is not null && material.MaterialUserInst is not null)
+                config = ConvertExternalMaterial(material.MaterialUserInst.Link, ctx.UniqueName(material.Name), ctx);
             else if (material.MaterialUserInst is not null)
                 config = ConvertMaterial(material.MaterialUserInst, ctx.UniqueName(material.Name), ctx);
             else
@@ -94,11 +96,13 @@ internal static class GbxMaterialConverter
         var usedAssets = ctx.Config.Materials
             .SelectMany(m => new[] { m.ColorImage, m.RoughnessImage, m.NormalImage, m.EnergyImage, m.SelfIllumImage, m.DiffuseBitmap, m.NormalBitmap, m.RoughnessBitmap })
             .Concat(ctx.Config.VegetTrees.SelectMany(t => new[] { t.PropagationBaseColorBitmap, t.PropagationNormalBitmap }))
+            .Concat(ctx.Config.Lights.Select(l => l.Animation?.Image))
             .Where(id => !string.IsNullOrEmpty(id))
             .ToHashSet();
         // particle fx reference their bitmaps by asset id somewhere inside the fx json
         var fxJson = string.Join("\n", ctx.Config.ParticleFx.Select(f => f.Fx?.GetRawText()));
-        ctx.Config.Assets.RemoveAll(a => !usedAssets.Contains(a.Id) && !fxJson.Contains($"\"{a.Id}\""));
+        var partAssets = ctx.Config.InstanceCollections.SelectMany(c => c.PartFiles).ToHashSet();   // GbxPartConverter
+        ctx.Config.Assets.RemoveAll(a => !usedAssets.Contains(a.Id) && !partAssets.Contains(a.Id) && !fxJson.Contains($"\"{a.Id}\""));
     }
 
     static bool SameContent(MaterialConfig a, MaterialConfig b)
@@ -137,6 +141,31 @@ internal static class GbxMaterialConverter
         ctx.Config.Materials.Add(config);
         ctx.Scene.Materials.Add(new ImportedMaterial { Name = config.Name, BaseColor = PreviewColor(config) });
         return ctx.Scene.Materials.Count - 1;
+    }
+
+    /// <summary>
+    /// Material referenced as an external CPlugMaterial file (Nadeo items, see ItemParser.TryParseSolid2Material): only the
+    /// link is known, so the library entry decides the ids. The file path is relative to some game folder, so a library
+    /// entry whose LinkFull ends with the same folders counts too.
+    /// </summary>
+    static MaterialConfig ConvertExternalMaterial(string? link, string name, GbxFbxContext ctx)
+    {
+        var config = new MaterialConfig { Name = name, Type = MaterialConfigType.Link };
+        var libraryMaterial = ctx.MaterialLibrary.FindByLinkFull(link);
+        if (libraryMaterial is null && !string.IsNullOrEmpty(link))
+        {
+            string tail = link.StartsWith("Media\\", StringComparison.OrdinalIgnoreCase) ? link["Media\\".Length..] : link;
+            libraryMaterial = ctx.MaterialLibrary.Materials.Values.FirstOrDefault(m =>
+                m.LinkFull.Replace('/', '\\').EndsWith("\\" + tail, StringComparison.OrdinalIgnoreCase));
+        }
+        if (libraryMaterial is not null)
+            config.Link = libraryMaterial.Name;
+        else
+        {
+            ctx.Warn($"material '{name}': game material '{link}' is not in the material library, written as is");
+            config.Link = link ?? "";
+        }
+        return config;
     }
 
     internal static MaterialConfig ConvertMaterial(CPlugMaterialUserInst material, string name, GbxFbxContext ctx)

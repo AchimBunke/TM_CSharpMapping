@@ -28,8 +28,11 @@ internal static class GbxVariantConverter
     }
 
     /// <summary>Tags everything converted since the given indices with the variant.</summary>
-    public static void TagVariant(GbxFbxContext ctx, string variant, int firstMesh, int firstLight, int firstAttachment, int firstFx)
+    public static void TagVariant(GbxFbxContext ctx, string variant, int firstMesh, int firstLight, int firstAttachment, int firstFx,
+        int firstInstance)
     {
+        for (int i = firstInstance; i < ctx.Config.Instances.Count; i++)
+            ctx.Config.Instances[i].Variant = variant;
         // the socket is not tagged: FbxMeshConverter.ExtractSockets uses it for every variant
         for (int i = firstMesh; i < ctx.Config.Meshes.Count; i++)
             if (!ctx.Config.Meshes[i].MeshFlags.HasFlag(MeshFlags.Socket))
@@ -74,6 +77,14 @@ internal static class GbxVariantConverter
             ctx.Scene.RootNode.Children.Remove(nodesByName[fx.Name]);
         }
 
+        // shared part instances (GbxPartConverter): same part, moving group and placement in every variant
+        foreach (var instance in MergeGroups(ctx.Config.Instances, i => i.Variant,
+                     i => $"{i.Collection}|{i.MovingGroup}|{Round(nodesByName[i.Name].GlobalTransform)}", variantCount))
+        {
+            ctx.Config.Instances.Remove(instance);
+            ctx.Scene.RootNode.Children.Remove(nodesByName[instance.Name]);
+        }
+
         RemoveUnusedSceneMeshes(ctx);
     }
 
@@ -94,6 +105,7 @@ internal static class GbxVariantConverter
             if (kept is LightConfig lightConfig) lightConfig.Variant = null;
             if (kept is AttachementConfig attachment) attachment.Variant = null;
             if (kept is ParticleFxConfig fx) fx.Variant = null;
+            if (kept is InstanceConfig instance) instance.Variant = null;
             remove.AddRange(onePerVariant.Skip(1));
         }
         return remove;

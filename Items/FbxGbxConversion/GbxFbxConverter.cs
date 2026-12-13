@@ -11,7 +11,8 @@ namespace TM_GenericMapping.Items.FbxGbxConversion;
 /// <param name="Config">Same format the forward converter (and Blendermania's export) reads.</param>
 /// <param name="Scene">Geometry in the converter's target space, node/material names match the config.</param>
 /// <param name="Warnings">Everything that could not be converted. Empty = the config describes the whole item.</param>
-public record GbxFbxResult(ItemConfig Config, ImportedScene Scene, IReadOnlyList<string> Warnings);
+/// <param name="Parts">Shared parts the item references (GbxPartConverter), each converted on its own.</param>
+public record GbxFbxResult(ItemConfig Config, ImportedScene Scene, IReadOnlyList<string> Warnings, IReadOnlyList<GbxFbxPart>? Parts = null);
 
 /// <summary>
 /// Gbx item -> ItemConfig + scene: the reverse of <see cref="FbxGbxConversion.FbxGbxConverter"/>.
@@ -51,18 +52,28 @@ public class GbxFbxConverter(DMaterialLibrary materialLibrary)
         GbxMaterialConverter.Convert(ctx);
         GbxMeshConverter.Convert(ctx);
         GbxMaterialConverter.RemoveUnused(ctx);
+        var parts = GbxPartConverter.ConvertParts(ctx, materialLibrary, itemFilePath);
         // everything above works in target space; the config is stored in Blender space like Blendermania writes it
         ConfigAxes.ToBlender(ctx.Config);
 
-        return ToolResult.Success(new GbxFbxResult(ctx.Config, ctx.Scene, ctx.Warnings), nameof(GbxFbxConverter));
+        return ToolResult.Success(new GbxFbxResult(ctx.Config, ctx.Scene, ctx.Warnings, parts), nameof(GbxFbxConverter));
     }
 
-    /// <summary>Writes the scene as .glb and the config as .json (Blendermania imports both).</summary>
+    /// <summary>
+    /// Writes the scene as .glb and the config as .json (Blendermania imports both). Shared parts go next to the config:
+    /// "&lt;config stem&gt;.parts/&lt;InstanceCollection name&gt;.glb/.json".
+    /// </summary>
     public static void Save(GbxFbxResult converted, string glbPath, string configPath)
     {
         using (var glb = File.Create(glbPath))
             new SharpGltfSceneExporter().Export(converted.Scene, glb);
         ItemConfig.Serialize(converted.Config, configPath);
+        if (converted.Parts is not { Count: > 0 } parts)
+            return;
+        var folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(configPath))!, Path.GetFileNameWithoutExtension(configPath) + ".parts");
+        Directory.CreateDirectory(folder);
+        foreach (var part in parts)
+            Save(part.Result, Path.Combine(folder, part.Name + ".glb"), Path.Combine(folder, part.Name + ".json"));
     }
 
     static void ConvertMetadata(GbxFbxContext ctx)

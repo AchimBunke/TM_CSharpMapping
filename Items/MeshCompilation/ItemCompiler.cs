@@ -14,6 +14,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using TM_GenericMapping.Common;
 using TM_GenericMapping.Items.FbxGbxConversion;
+using TM_GenericMapping.Items.SharedParts;
 using TM_GenericMapping.Messaging;
 using TM_GenericMapping.Templating;
 using static GBX.NET.Engines.GameData.CGameItemModel;
@@ -157,7 +158,7 @@ public class ItemCompiler
         }
         else
         {
-            if (ItemExtensions.Traverse<CPlugStaticObjectModel>(rootEntResult.Value).Any(so => so.Mesh is null))
+            if (ItemExtensions.Traverse<CPlugStaticObjectModel>(rootEntResult.Value).Any(so => so.References.Mesh.Descriptor is null && so.Mesh is null))
                 return ToolResult.Fail(nameof(ItemCompiler), ErrorCodes.ItemCompiler.MissingVisibleMesh); // return error here because common entitymodel allows this
 
             itemTemplate = CreateItemTemplate().Value;
@@ -174,8 +175,51 @@ public class ItemCompiler
 
         return ToolResult.Success(itemTemplate, nameof(ItemCompiler));
     }
+    /// <summary>
+    /// Shared part: everything merged into one static object in part space (origin = the part's origin), visual mesh
+    /// and collision shape kept apart (no mesh collision: a moving use needs a shape). The caller writes its nodes to
+    /// files. Only static content is allowed; the part conversion checks the config before.
+    /// </summary>
+    public ToolResult<CPlugStaticObjectModel> CompileSharedPart(NormalizedItem item, BuildSettings buildSettings, CompileOptions compileOptions)
+    {
+        compileContext.Rebuild(item, compileOptions);
+
+        var rootKey = item.ModelPool.First(kv => ReferenceEquals(kv.Value, item.Model)).Key;
+        var rootResult = BuildEntity(item, new EntityRef { Id = Guid.Empty, ModelKey = rootKey }, buildSettings, out _);
+        if (rootResult.IsFailure)
+            return ToolResult.Fail(rootResult);
+
+        var entities = rootResult.Value is CPlugPrefab prefab
+            ? ExtractEntities(prefab, Vector3.Zero, Quaternion.Identity).ToList()
+            : [(Vector3.Zero, Quaternion.Identity, new EntRef { Model = rootResult.Value })];
+
+        var part = GbxTemplateLibrary.CreateStaticObjectModelTemplate().Value;
+        part.IsMeshCollidable = false;
+        part.Mesh = null;
+        part.Shape = null;
+        foreach (var (position, rotation, ent) in entities)
+        {
+            if (ent.Model is not CPlugStaticObjectModel staticObject)
+                return ToolResult.Fail(nameof(ItemCompiler), ErrorCodes.ItemCompiler.SharedPartNotSupported,
+                    $"A shared part can only contain static meshes, found a {ent.Model?.GetType().Name ?? "empty entity"}.");
+            var mergeResult = TransformAndMergeStaticObject(part, staticObject, position, rotation);
+            if (mergeResult.IsFailure)
+                return ToolResult.Fail(mergeResult);
+        }
+
+        if (part.Mesh is null)
+            return ToolResult.Fail(nameof(ItemCompiler), ErrorCodes.ItemCompiler.MissingVisibleMesh, "A shared part needs at least one visible mesh.");
+        if (part.Mesh.CustomMaterials?.Length > 0)
+            part.Mesh.Materials = null;   // same as the common entity model merge
+
+        return ToolResult.Success(part, nameof(ItemCompiler));
+    }
+
     public ToolResult<CGameItemModel> CompileMeshModelerItem(NormalizedItem item, BuildSettings buildSettings, CompileOptions compileOptions)
     {
+        if (item.ModelPool.Values.Any(m => m.Type == ModelType.ExternalPart))
+            return ToolResult.Fail<CGameItemModel>(nameof(ItemCompiler), ErrorCodes.ItemCompiler.SharedPartNotSupported,
+                "Mesh modeler items can't reference shared parts: export the item as a prefab item, or don't share its instances.");
         compileContext.Rebuild(item, compileOptions);
 
 
@@ -203,6 +247,9 @@ public class ItemCompiler
         var model = item.ModelPool[entity.ModelKey];
         modelParams = null;
 
+        if (model.Type == ModelType.ExternalPart)
+            return BuildExternalPart(model, settings.EntityClusterAssignments[entity.Id], settings, out modelParams);
+
         if (model.Type is ModelType.Container or ModelType.Variant_List)
         {
             var contentKey = ComputeContentKey(item, entity.ModelKey, entity.Id, settings);
@@ -227,6 +274,86 @@ public class ItemCompiler
         // leaf: dedup happens per-cluster inside BuildLeaf/BuildCluster, no outer registration needed here
         return BuildLeaf(item, model, settings, out modelParams);
     }
+
+    /// <summary>
+    /// Instance of a shared part: a static object (no movement) or a dyna object (moving group) whose mesh and shapes
+    /// are references to the part files. Static wrappers of the same files are shared; every moving one is its own
+    /// node because it carries its own kinematic constraint.
+    /// </summary>
+    ToolResult<CMwNod> BuildExternalPart(NormalizedModel model, Guid clusterKey, BuildSettings settings, out SMetaPtr? modelParams)
+    {
+        modelParams = null;
+        var cluster = settings.Clusters[clusterKey];
+
+        string? meshFile = null, shapeFile = null;
+        foreach (var file in model.PartFiles)
+        {
+            var nodeClass = ExternalizableNodes.ClassOfFile(file);
+            if (nodeClass == typeof(CPlugSolid2Model) && meshFile is null)
+                meshFile = file;
+            else if (nodeClass == typeof(CPlugSurface) && shapeFile is null)
+                shapeFile = file;
+            else
+                return ToolResult.Fail<CMwNod>(nameof(ItemCompiler), ErrorCodes.ItemCompiler.SharedPartFile,
+                    $"Shared part file '{file}' ({nodeClass?.Name ?? "not a readable Gbx file"}) has no place in a static or moving object.");
+        }
+        if (meshFile is null)
+            return ToolResult.Fail<CMwNod>(nameof(ItemCompiler), ErrorCodes.ItemCompiler.SharedPartFile,
+                $"Shared part {string.Join(", ", model.PartFiles.Select(Path.GetFileName))} has no mesh file. Export the part again.");
+
+        if (cluster.KinematicConstraint is null)
+        {
+            var key = "ExternalPart|" + string.Join("|", model.PartFiles);
+            if (!compileContext.CompileOptions.Optimization.HasFlag(ItemCompilerOptimization.ProhibitInstanceSharing) &&
+                compileContext.nodeRefTable.TryGetNode<CPlugStaticObjectModel>(key, out var cached))
+                return ToolResult.Success<CMwNod>(cached, nameof(ItemCompiler));
+
+            var staticObject = GbxTemplateLibrary.CreateStaticObjectModelTemplate().Value;
+            staticObject.IsMeshCollidable = false;
+            staticObject.Mesh = null;
+            staticObject.Shape = null;
+            staticObject.References.Mesh.Descriptor = NodeRefUtils.CreateFile(meshFile);
+            if (shapeFile is not null)
+                staticObject.References.Shape.Descriptor = NodeRefUtils.CreateFile(shapeFile);
+            compileContext.nodeRefTable.Register(key, staticObject);
+            return ToolResult.Success<CMwNod>(staticObject, nameof(ItemCompiler));
+        }
+
+        if (shapeFile is null)
+            return ToolResult.Fail<CMwNod>(nameof(ItemCompiler), ErrorCodes.ItemCompiler.MissingDynaCollisionShape,
+                $"Shared part {Path.GetFileName(meshFile)} is used in a moving group but has no collision shape file.");
+
+        modelParams = cluster.DynaObjectModelParams ?? DefaultDynaObjectModelParams();
+        var dyna = GbxTemplateLibrary.CreateDynaObjectModelTemplate().Value;
+        dyna.Mesh = null;
+        dyna.DynaShape = null;
+        dyna.StaticShape = null;
+        dyna.References.Mesh.Descriptor = NodeRefUtils.CreateFile(meshFile);
+        var shapeReference = NodeRefUtils.CreateFile(shapeFile);   // one ref table entry for both slots
+        dyna.References.DynaShape.Descriptor = shapeReference;
+        dyna.References.StaticShape.Descriptor = shapeReference;
+
+        // same bookkeeping as a built dyna cluster (FinalizeKinematicConstraints adds the constraint ent)
+        compileContext.BuildDynaObjectClusters.Add(clusterKey);
+        compileContext.PendingConstraints.Add(dyna, new PendingConstraint
+        {
+            Constraint = cluster.KinematicConstraint,
+            ParentCluster = cluster.RelativeMovingParentCluster,
+        });
+        return ToolResult.Success<CMwNod>(dyna, nameof(ItemCompiler));
+    }
+
+    static NPlugDynaObjectModel_SInstanceParams DefaultDynaObjectModelParams() => new()
+    {
+        Version = 2,
+        CastStaticShadow = true,
+        IsKinematic = true,
+        PeriodSc = 1,
+        PeriodScMax = 1,
+        Phase01 = -1,
+        Phase01Max = -1,
+        TextureId = 0,
+    };
 
     ToolResult<CPlugPrefab> BuildPrefab(NormalizedItem item, List<EntityRef> children, BuildSettings settings, out SMetaPtr? modelParams)
     {
@@ -338,17 +465,7 @@ public class ItemCompiler
         {
             case ModelType.Dynamic:
                 {
-                    modelParams = cluster.DynaObjectModelParams ?? new NPlugDynaObjectModel_SInstanceParams
-                    {
-                        Version = 2,
-                        CastStaticShadow = true,
-                        IsKinematic = true,
-                        PeriodSc = 1,
-                        PeriodScMax = 1,
-                        Phase01 = -1,
-                        Phase01Max = -1,
-                        TextureId = 0,
-                    };
+                    modelParams = cluster.DynaObjectModelParams ?? DefaultDynaObjectModelParams();
                     return GetOrCreateDynaObjectModel(item, clusterKey, instances, cluster, settings).Cast<CMwNod>();
                 }
             case ModelType.Trigger_Waypoint:
@@ -2386,6 +2503,8 @@ public class ItemCompiler
             return false;
         if (buildSettings.Clusters.Any(c => c.Value.Type == ModelType.ParticleFx))
             return false; // fx systems only exist as prefab ents
+        if (buildSettings.Clusters.Any(c => c.Value.Type == ModelType.ExternalPart))
+            return false; // the common entity model merges geometry, shared parts are only references
 
         foreach(var instance in buildSettings.Instances)
         {
@@ -2655,6 +2774,8 @@ public class ItemCompiler
     void MergeSolid2Model(CPlugSolid2Model target, CPlugSolid2Model solid2Model)
     {
         bool targetHasLod = target.LodMaxDistAtFov90?.Length > 0;
+        // same lod distances (meshes of one item / one shared part): every mesh keeps its own lod mask
+        bool sameLods = targetHasLod && (solid2Model.LodMaxDistAtFov90 ?? []).SequenceEqual(target.LodMaxDistAtFov90!);
         target.LodMaxDistAtFov90 = targetHasLod ? target.LodMaxDistAtFov90 : solid2Model.LodMaxDistAtFov90;
 
         var matIndexOffset = target.Materials?.Count ?? 0;
@@ -2663,7 +2784,7 @@ public class ItemCompiler
         {
             geom.MaterialIndex += matIndexOffset;
             geom.VisualIndex += visualIndexOffset;
-            geom.LodMask = targetHasLod ? LODUtils.GetAllLodsMask(target.LodMaxDistAtFov90?.Length + 1 ?? 1) : geom.LodMask;
+            geom.LodMask = targetHasLod && !sameLods ? LODUtils.GetAllLodsMask(target.LodMaxDistAtFov90?.Length + 1 ?? 1) : geom.LodMask;
         }
         if (!targetHasLod)
         {

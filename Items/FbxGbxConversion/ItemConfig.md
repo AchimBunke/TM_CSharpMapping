@@ -28,6 +28,7 @@ The root object of the configuration file.
 | `Meshes`                  | `MeshConfig[]`         | `[]`             | Configuration for individual nodes in the FBX.                          |
 | `MovingGroups`          | `MovingGroupConfig[]`  | `[]`             | Moving-group configurations. |
 | `Lights`                | `LightConfig[]`        | `[]`             | Light definitions to generate with the item.                            |
+| `Assets`                | `AssetConfig[]`        | `[]`             | Files the item references by id (`Id`, `Path`, `Type`): textures of materials, particle fx bitmaps, light animation images. `Path` is relative to the config file unless absolute. |
 | `Instances`             | `InstanceConfig[]`         | `[]`             | Configuration for used collection_instances, empties                          |
 | `InstanceCollections`   | `InstanceCollectionConfig[]`         | `[]`             | Configuration for collection_instances                         |
 | `LodParameters`         | `LodParameters?`       | `null`           | Optional LOD configuration. Required if meshes define LODs.                                             |
@@ -164,7 +165,7 @@ tests; details in `TM_Various/CustomMaterialTest/CustomMaterials.md`.
 | `TDSNI_Night` | Self-illumination at night only | `ColorImage`, `NormalImage`, `SelfIllumImage` |
 | `TIAdd` | Additive glow (color added to what's behind, black = invisible) | `SelfIllumImage` |
 
-- **Assets:** `"Type": "ImgFile"` = a `.dds` on disk (full mip chain, no PNG), `"Type": "GameTexture"` = a path inside
+- **Assets:** `"Type": "ImgFile"` = a `.dds` on disk (full mip chain, no PNG; light animations use `.tga`/`.png` instead), `"Type": "GameTexture"` = a path inside
   the game data, e.g. `"Stadium\\Media\\Texture\\Image\\RoadIce_D.dds"` (used as is, nothing is shipped).
 - **Paths:** the game reads `ImgFile` textures relative to `Documents\Trackmania`, so they must lie below `Items\`; the
   asset path is cut at its first `Items\` segment (e.g. `Items\_BlenderAssets\Tex_B.dds`). Where the game finds them:
@@ -346,14 +347,65 @@ Defines a light generated as part of the GBX item.
 | `SpotOuterAngle`      | `float`     | `60`    | Outer cone angle for spot lights.      |
 | `SpotEmissionRadius`   | `float`     | `0`     | Radius of the spot emission area. |
 | `SpotEmissionLength`   | `float`     | `0`     | Length of the spot emission area. |
+| `SpotLightCount`      | `int`       | `1`     | Spot only: number of spots side by side inside the cone (`GxLightSpot.SubLightCountX`), spread by `SpotEmissionRadius`. |
+| `Animation`           | `LightAnimationConfig?` | `null` | Brightness/colour animation from an image strip, see below. |
+| `Advanced`            | `AdvancedLightConfig?` | `null` | Advanced light parameters, see below. |
 | `Variant`   | `string?`           | `null`  | Optional variant identifier for lights that belong to a specific variant.            |
 
 
 Fields specific to point or spot lights only have an effect when the corresponding `Type` is used.
 
+A light with `Advanced`, `Animation` or `SpotLightCount > 1` is written as a full game light (`CPlugLight`); a plain
+light is written as a light user model, which the game expands on load. Tested in game: `SpotLightCount` 2–4 gives
+that many spots in a line (`SpotEmissionRadius` 0 = all on top of each other, too large = cut off by the cone).
+
 ---
 
-## AdvancedLightConfig
+## `LightAnimationConfig`
+
+Animates a light with an image (`CPlugLight.ImageAnim`): the game multiplies the light (`Color` × `Intensity`) with
+the image, read left → right over time, then repeats. Gray = brightness factor, colour = tint.
+
+| Field       | Type     | Default    | Description |
+| ----------- | -------- | ---------- | ----------- |
+| `Image`     | `string` | `""`       | Asset id (`Assets`) of an `ImgFile` asset: a `.tga` or `.png` file. |
+| `Timer`     | `string` | `RaceTime` | Game timer that drives the animation (`AnimTimerName`). |
+| `PeriodMin` | `float`  | `1`        | Seconds per loop (> 0). |
+| `PeriodMax` | `float`  | `1`        | Each placed copy picks a random period between `PeriodMin` and `PeriodMax` (values below `PeriodMin` count as `PeriodMin`). |
+
+Image rules (tested in game, the converter fails with `InvalidLightAnimation` when they are broken):
+- **Width a power of two** (other widths stay static). Height doesn't matter; only the **bottom row** is read (TGA and PNG).
+- **No alpha channel**: RGBA images never animate. Use 24-bit RGB or 8-bit gray.
+- **Speed**: one period covers 512 px of an RGB image, but 2048 px of a gray image (the game seems to count 2048 bytes
+  per period, gray = 1 byte, colour = 4 bytes per pixel). Write 512 px wide RGB strips so a loop takes exactly
+  `PeriodMin` seconds.
+- DDS doesn't work (uncompressed: static, DXT1: random colour flicker).
+- The item refers to the image as an external file, saved relative to the item (e.g. `Anims\Blink.tga`), so it must
+  lie below `Items\`. EmbedItems copies it into maps.
+
+Timers (tested in play mode):
+| Timer | Behaviour |
+| ----- | --------- |
+| `RaceTime` | Holds during the start countdown, restarts on respawn. |
+| `GameTime` | Keeps running, also in the map editor. |
+| `TurboRoulette` | Resets on respawn. |
+| others / unknown / empty | Behave like `GameTime`. |
+
+Spot light animations only play in test mode, not in the map editor. Lights don't follow moving groups (they're
+always placed in the static part of the item).
+
+Import (`GbxFbxConverter`): an animation image referenced by a light becomes an `ImgFile` asset and the light gets
+`Animation` back; an image embedded in the item is skipped with a warning. `SpotLightCount` is read back as well.
+
+```json
+"Assets": [ { "Id": "Blink", "Path": "C:\\Users\\Me\\Documents\\Trackmania\\Items\\Lamps\\Anims\\Blink.tga", "Type": "ImgFile" } ],
+"Lights": [ { "Name": "Lamp", "Type": "POINT", "Color": "ffffff", "Intensity": 4, "Distance": 12,
+              "Animation": { "Image": "Blink", "Timer": "GameTime", "PeriodMin": 2, "PeriodMax": 2 } } ]
+```
+
+---
+
+## `AdvancedLightConfig`
 
 Defines advanced light parameters for a GBX item. These properties are not easily edited with editor++.
 Some fields may have unknown effects and are not fully documented. In the future there may be more advanced light parameters added to the configuration.

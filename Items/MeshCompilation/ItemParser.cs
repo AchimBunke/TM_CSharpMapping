@@ -28,10 +28,13 @@ public class ItemParser
         public List<NPlugTrigger_SWaypoint> processedWaypointModels = new();
         /// <summary>A prefab spawn ent no waypoint trigger took (Start without trigger).</summary>
         public (Vector3 Position, Quaternion Rotation)? unassignedSpawn;
+        /// <summary>MaterialPool key per external material link (Solid2Model.Materials), so meshes share one entry.</summary>
+        public Dictionary<string, int> externalMaterialKeys = new(StringComparer.OrdinalIgnoreCase);
 
         public void Reset()
         {
             unassignedSpawn = null;
+            externalMaterialKeys.Clear();
             nodeRefTable.Clear();
             dynaIndexToEntityRef.Clear();
             processedDynaObjectModels.Clear();
@@ -670,6 +673,8 @@ public class ItemParser
         // set the entityRef to reference this model
         entityRef.ModelKey = key.GetHashCode();
 
+        model.SourcePartFiles = SourcePartFiles(staticObjectModel.References.Mesh.File, staticObjectModel.References.Shape.File);
+
         // mesh
         var mesh = staticObjectModel.Mesh;
         if (mesh is not null)
@@ -726,6 +731,9 @@ public class ItemParser
         entityRef.ModelKey = key.GetHashCode();
         entityRef.DynaObjectModelParams = ent.Params as NPlugDynaObjectModel_SInstanceParams;
 
+        model.SourcePartFiles = SourcePartFiles(dynamicObjectModel.References.Mesh.File,
+            dynamicObjectModel.References.DynaShape.File ?? dynamicObjectModel.References.StaticShape.File);
+
         // mesh
         var mesh = dynamicObjectModel.Mesh;
         if (mesh is not null)
@@ -764,6 +772,36 @@ public class ItemParser
         }
 
         return ToolResult.Success(nameof(ItemParser));
+    }
+
+    /// <summary>
+    /// Files of a shared part (<see cref="NormalizedModel.SourcePartFiles"/>): the external mesh, plus the shape when it is
+    /// external too. Empty when the mesh is the model's own.
+    /// </summary>
+    static List<string> SourcePartFiles(GBX.NET.Components.GbxRefTableFile? meshFile, GBX.NET.Components.GbxRefTableFile? shapeFile)
+    {
+        if (meshFile is null || string.IsNullOrEmpty(meshFile.FilePath))
+            return [];
+        var files = new List<string> { RefPath(meshFile) };
+        if (shapeFile is not null && !string.IsNullOrEmpty(shapeFile.FilePath))
+            files.Add(RefPath(shapeFile));
+        return files;
+    }
+
+    /// <summary>Absolute path of a reference when the Gbx was read from a file, else the path as stored.</summary>
+    static string RefPath(GBX.NET.Components.GbxRefTableFile file)
+    {
+        try
+        {
+            var full = file.GetFullPath();
+            if (Path.IsPathRooted(full))
+                return Path.GetFullPath(full);
+        }
+        catch (Exception)
+        {
+            // no file system path on the ref table
+        }
+        return file.FilePath;
     }
 
     ToolResult<None> ParseTriggerSpecial(NPlugTrigger_SSpecial triggerSpecial, EntityRef entityRef, NormalizedItem normalizedItem)
@@ -1008,9 +1046,8 @@ public class ItemParser
         foreach (var shaded in solid2Model.ShadedGeoms ?? [])
         {
             var visual = solid2Model.Visuals![shaded.VisualIndex];
-            var material = solid2Model.CustomMaterials![shaded.MaterialIndex].MaterialUserInst!;
-
-            ParseCPlugMaterialUserInst(material, normalizedItem, out int materialPoolKey);
+            if (!TryParseSolid2Material(solid2Model, shaded.MaterialIndex, normalizedItem, out int materialPoolKey))
+                continue;
             var normalizedMaterial = normalizedItem.MaterialPool[materialPoolKey];
 
             if (visual is not CPlugVisualIndexedTriangles vit)
@@ -1365,6 +1402,10 @@ public class ItemParser
             case CPlugSurface.Mesh mesh:
                 ParseSurfaceMesh(mesh, shape, normalizedItem);
                 break;
+            // Nadeo moving parts (ObstaclePusher DynaShape): convex hull with polygon faces
+            case CPlugSurface.ConvexPolyhedron { Representation: 0 } polyhedron:
+                ParseConvexPolyhedron(polyhedron, SurfaceMaterialId(surface, polyhedron.SurfaceIndex), shape);
+                break;
             default:
                 return ToolResult.Fail(nameof(ItemParser), ErrorCodes.ItemParser.UnsupportedSurfaceType);
         }
@@ -1375,6 +1416,42 @@ public class ItemParser
       
 
         return ToolResult.Success(nameof(ItemParser));
+    }
+
+    /// <summary>Physics id of a primitive's material slot: SurfMaterial.SurfaceId, else the chunk 0x003 id list, else Concrete.</summary>
+    static MaterialId SurfaceMaterialId(CPlugSurface surface, short index)
+    {
+        if (index >= 0 && index < surface.Materials.Length && surface.Materials[index].SurfaceId is { } id)
+            return id;
+        var chunk = surface.GetChunk<CPlugSurface.Chunk0900C003>();
+        var ids = chunk?.U04 is { Length: > 0 } ? chunk.U04 : chunk?.U02;
+        if (ids is not null && index >= 0 && index < ids.Length)
+            return (MaterialId)ids[index];
+        return MaterialId.Concrete;
+    }
+
+    /// <summary>Convex hull (polygon faces into Indices) as a triangle fan shape, one physics id for all faces.</summary>
+    static void ParseConvexPolyhedron(CPlugSurface.ConvexPolyhedron polyhedron, MaterialId physicsId, NormalizedShape normalizedShape)
+    {
+        var indices = new List<int>();
+        foreach (var face in polyhedron.Faces)
+        {
+            int start = (int)face.StartIndex;
+            int count = (int)face.Count;
+            if (count < 3 || start + count > polyhedron.Indices.Length)
+                continue;
+            for (int i = 1; i < count - 1; i++)
+            {
+                indices.Add((int)polyhedron.Indices[start]);
+                indices.Add((int)polyhedron.Indices[start + i]);
+                indices.Add((int)polyhedron.Indices[start + i + 1]);
+            }
+        }
+        int triangles = indices.Count / 3;
+        normalizedShape.Positions = polyhedron.Vertices.ToArray();
+        normalizedShape.Indices = indices.ToArray();
+        normalizedShape.SurfaceMaterialIds = Enumerable.Repeat(physicsId, triangles).ToArray();
+        normalizedShape.SurfaceGameplayIds = Enumerable.Repeat(GameplayId.None, triangles).ToArray();
     }
 
     void ParseSurfaceMesh(CPlugSurface.Mesh mesh, NormalizedShape normalizedShape, NormalizedItem normalizedItem)
@@ -1398,6 +1475,74 @@ public class ItemParser
             normalizedShape.SurfaceGameplayIds[i] = (GameplayId)triangle.U03;
         }
     }
+    /// <summary>
+    /// Material of a shaded geom. Items made with the item editor / NadeoImporter store CustomMaterials (embedded
+    /// CPlugMaterialUserInst); Nadeo's own items (ObstaclePusher etc.) leave them empty and reference external
+    /// CPlugMaterial files in Materials instead ("Material\TechnicsTrims.Material.Gbx"). Those become a game
+    /// material link ("Media\Material\TechnicsTrims") whose ids come from the material library on conversion.
+    /// </summary>
+    bool TryParseSolid2Material(CPlugSolid2Model solid2Model, int materialIndex, NormalizedItem normalizedItem, out int materialPoolKey)
+    {
+        materialPoolKey = 0;
+        var customMaterials = solid2Model.CustomMaterials;
+        if (customMaterials is { Length: > 0 } && materialIndex >= 0 && materialIndex < customMaterials.Length
+            && customMaterials[materialIndex].MaterialUserInst is { } userInst)
+        {
+            ParseCPlugMaterialUserInst(userInst, normalizedItem, out materialPoolKey);
+            return true;
+        }
+
+        var materials = solid2Model.Materials;
+        string? materialFile = null;
+        if (materials is not null && materialIndex >= 0 && materialIndex < materials.Count)
+            materialFile = materials.Get(materialIndex)?.File?.FilePath;
+        // MaterialIds: old solids name the material by id only
+        if (materialFile is null && solid2Model.MaterialIds is { } ids && materialIndex >= 0 && materialIndex < ids.Length)
+            materialFile = ids[materialIndex];
+        if (string.IsNullOrWhiteSpace(materialFile))
+            return false;
+
+        string link = ExternalMaterialLink(materialFile);
+        if (parseContext.externalMaterialKeys.TryGetValue(link, out materialPoolKey))
+            return true;
+
+        var material = GbxItemUtils.CreateErrorMat();
+        material.IsUsingGameMaterial = true;
+        material.Link = link;
+        // unknown here (TM2020 CPlugMaterial has no surface id): collidable placeholder, the library decides on conversion
+        material.SurfacePhysicId = MaterialId.Concrete;
+        material.SurfaceGameplayId = GameplayId.None;
+
+        materialPoolKey = normalizedItem.MaterialPool.Count.ToString().GetHashCode();
+        normalizedItem.MaterialPool.Add(materialPoolKey, new NormalizedMaterial()
+        {
+            Type = MaterialType.UserInstance,
+            MaterialUserInst = material,
+            Name = link.Split('\\').Last(),
+            ExternalMaterialFile = materialFile,
+        });
+        parseContext.externalMaterialKeys[link] = materialPoolKey;
+        return true;
+    }
+
+    /// <summary>"Material\TechnicsTrims.Material.Gbx" / "..\Media\Material\X.Material.Gbx" -> "Media\Material\X".</summary>
+    internal static string ExternalMaterialLink(string materialFile)
+    {
+        var parts = materialFile.Replace('/', '\\').Split('\\', StringSplitOptions.RemoveEmptyEntries)
+            .Where(p => p != ".." && p != ".").ToList();
+        if (parts.Count == 0)
+            return materialFile;
+        string last = parts[^1];
+        int dot = last.IndexOf('.');
+        parts[^1] = dot > 0 ? last[..dot] : last;
+        int media = parts.FindIndex(p => p.Equals("Media", StringComparison.OrdinalIgnoreCase));
+        if (media >= 0)
+            parts = parts.Skip(media).ToList();
+        else
+            parts.Insert(0, "Media");
+        return string.Join('\\', parts);
+    }
+
     void ParseCPlugMaterialUserInst(CPlugMaterialUserInst material, NormalizedItem normalizedItem, out int materialPoolKey)
     {
         // already parsed this material, just reference it

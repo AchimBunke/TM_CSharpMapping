@@ -86,6 +86,11 @@ public enum AssetType
     /// Used as is by custom materials (CPlugMaterialUserInst.UserTextures): nothing is shipped with the item.
     /// </summary>
     GameTexture,
+    /// <summary>
+    /// Shared part file (e.g. a .Mesh.Gbx or .Shape.Gbx written by the part conversion), referenced by an item instead
+    /// of embedding the geometry. Which slot it fills is read from the file's node class, not from its name.
+    /// </summary>
+    Part,
 }
 public class NormalizedMaterial
 {
@@ -95,6 +100,11 @@ public class NormalizedMaterial
     public TextureSet? TextureSet { get; set; } = null;
     public NormalizedTextureAssets? TextureAssets { get; set; } = null;
     public string Name { get; set; } = string.Empty;
+    /// <summary>
+    /// Set when the material came from an external CPlugMaterial file (Solid2Model.Materials, Nadeo items) instead of an
+    /// embedded CPlugMaterialUserInst: <see cref="MaterialUserInst"/> is then a synthesized link with placeholder ids.
+    /// </summary>
+    public string? ExternalMaterialFile { get; set; } = null;
 }
 
 /// <summary>Resolved external file (absolute, or as given if no base directory is known).</summary>
@@ -152,6 +162,11 @@ public enum ModelType
     ItemAttachmentGroup,
     VegetTreeModel,
     ParticleFx,
+    /// <summary>
+    /// Instance of a shared part: the geometry lives in external files (<see cref="NormalizedModel.PartFiles"/>).
+    /// The compiler builds the wrapper by use: a static object, or a dyna object when the entity moves.
+    /// </summary>
+    ExternalPart,
 }
 
 public enum ShapeRole
@@ -207,6 +222,17 @@ public class NormalizedModel
 
     // ParticleFx: stored as-is (too many fields to normalize), the compiler references this node directly
     public CPlugFxSystem? FxSystem { get; set; } = null;
+
+    // ExternalPart: resolved part files (absolute paths), referenced by the built static/dyna object
+    public List<string> PartFiles { get; set; } = [];
+
+    /// <summary>
+    /// Static/Dynamic read from a Gbx whose mesh (and shape) are references to external files (a shared part,
+    /// e.g. Items/_Shared/&lt;blend&gt;/&lt;part&gt;.Mesh.Gbx + .Shape.Gbx): the files as the item references them, mesh first,
+    /// absolute when the Gbx was read from a file. The content is parsed as well; GbxFbxConverter keeps it out of the item
+    /// and writes an instance of the part instead. Empty = the content is the model's own.
+    /// </summary>
+    public List<string> SourcePartFiles { get; set; } = [];
 }
 
 public abstract class RefBase

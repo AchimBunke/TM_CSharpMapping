@@ -64,8 +64,13 @@ public static class ErrorCodes
         public const string MissingAsset = "FbxGbxConverter.MissingAsset";
         public const string InvalidVegetTreeConfig = "FbxGbxConverter.InvalidVegetTreeConfig";
         public const string InvalidParticleFx = "FbxGbxConverter.InvalidParticleFx";
+        public const string InvalidLightAnimation = "FbxGbxConverter.InvalidLightAnimation";
         public const string MissingParticleFxConfig = "FbxGbxConverter.MissingParticleFxConfig";
         public const string ParticleFxInMovingGroup = "FbxGbxConverter.ParticleFxInMovingGroup";
+        public const string SharedPartNested = "FbxGbxConverter.SharedPartNested";
+        public const string SharedPartScaled = "FbxGbxConverter.SharedPartScaled";
+        public const string SharedPartUnsupportedContent = "FbxGbxConverter.SharedPartUnsupportedContent";
+        public const string SharedPartFile = "FbxGbxConverter.SharedPartFile";
 
     }
     public static class VariantItemBuilder
@@ -93,6 +98,8 @@ public static class ErrorCodes
         public const string UnsupportedSurfaceType = "ItemCompiler.UnsupportedSurfaceType";
         public const string MissingVisibleMesh = "ItemCompiler.MissingVisibleMesh";
         public const string MissingFxSystem = "ItemCompiler.MissingFxSystem";
+        public const string SharedPartFile = "ItemCompiler.SharedPartFile";
+        public const string SharedPartNotSupported = "ItemCompiler.SharedPartNotSupported";
     }
     public static class ItemAttachmentCreator
     {

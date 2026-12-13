@@ -32,13 +32,21 @@ internal class FbxLightConverter
             if (!TryFindConfigForLight(light.NodeName, configIndex, out var lightConfig))
                 return ToolResult.Fail(nameof(FbxLightConverter), ErrorCodes.FbxGbxConverter.MissingLightConfig, light.NodeName);
 
-            var (normalizedLight, position, rotation) = ConvertLight(light, lightConfig!);
+            string? animationImage = null;
+            if (lightConfig!.Animation is { } animation)
+            {
+                var error = ResolveAnimationImage(animation, configIndex.ItemConfig, out animationImage);
+                if (error is not null)
+                    return ToolResult.Fail(nameof(FbxLightConverter), ErrorCodes.FbxGbxConverter.InvalidLightAnimation, $"light '{light.NodeName}': {error}");
+            }
+
+            var (normalizedLight, position, rotation) = ConvertLight(light, lightConfig!, animationImage);
             lights.Add(new LightDef { Light = normalizedLight, LightConfig = lightConfig!, Position = position, Rotation = rotation });
         }
         return ToolResult.Success(lights, nameof(FbxLightConverter));
     }
 
-    static (NormalizedLight Light, Vector3 Position, Quaternion Rotation) ConvertLight(ImportedLight importedLight, LightConfig lightConfig)
+    static (NormalizedLight Light, Vector3 Position, Quaternion Rotation) ConvertLight(ImportedLight importedLight, LightConfig lightConfig, string? animationImage)
     {
         var normalizedLight = new NormalizedLight();
 
@@ -77,9 +85,8 @@ internal class FbxLightConverter
         var rotation = nodeRotation;
         var position = translation;
 
-        if (lightConfig.Advanced is not null)
+        if (lightConfig.RequiresPlugLight)
         {
-            var advancedLightConfig = lightConfig.Advanced;
             ItemLightConverter itemLightConverter = new();
             var fakeSocket = new Socket()
             {
@@ -92,15 +99,32 @@ internal class FbxLightConverter
             var cplugLight = light.U03!;
             var gxlight = cplugLight.GxLightModel!;
 
-            gxlight.DoLighting = advancedLightConfig.LightingEnabled;
-            gxlight.DoSpecular = advancedLightConfig.SpecularEnabled;
-            gxlight.IsShadowGen = advancedLightConfig.CastShadows;
-            if(gxlight is GxLightBall gxBall)
+            if (lightConfig.Advanced is { } advancedLightConfig)
             {
-                gxBall.AttHyper2DerivAt0 = advancedLightConfig.AttenuationDerivativeAtZero;
-                gxBall.AttHyper2Tension = advancedLightConfig.AttenuationTension;
-                gxBall.AttHdrRadiusCoef = advancedLightConfig.AttenuationHdrRadiusCoefficient;
+                gxlight.DoLighting = advancedLightConfig.LightingEnabled;
+                gxlight.DoSpecular = advancedLightConfig.SpecularEnabled;
+                gxlight.IsShadowGen = advancedLightConfig.CastShadows;
+                if (gxlight is GxLightBall gxBall)
+                {
+                    gxBall.AttHyper2DerivAt0 = advancedLightConfig.AttenuationDerivativeAtZero;
+                    gxBall.AttHyper2Tension = advancedLightConfig.AttenuationTension;
+                    gxBall.AttHdrRadiusCoef = advancedLightConfig.AttenuationHdrRadiusCoefficient;
+                }
             }
+
+            if (lightConfig.Animation is { } animation && animationImage is not null)
+            {
+                // external file reference: saved relative to the item file (e.g. "Anims\Blink.tga");
+                // EmbedItems copies it into maps like any other referenced file
+                cplugLight.References.ImageAnim.Descriptor = NodeRefUtils.CreateFile(animationImage);
+                cplugLight.AnimTimerName = animation.Timer;
+                cplugLight.AnimPeriodMin = animation.PeriodMin;
+                cplugLight.AnimPeriodMax = Math.Max(animation.PeriodMin, animation.PeriodMax);
+            }
+
+            // SubLightCountY only adds brightness (tested in game), so only X is exposed
+            if (gxlight is GxLightSpot spot)
+                spot.SubLightCountX = (byte)Math.Clamp(lightConfig.SpotLightCount, 1, 255);
 
             normalizedLight.LightModel = null;
             normalizedLight.Light = light;
@@ -109,6 +133,61 @@ internal class FbxLightConverter
         return (normalizedLight, position, rotation);
     }
 
+
+    /// <summary>Finds the animation image and checks the rules found in game tests; returns an error text or null.</summary>
+    static string? ResolveAnimationImage(LightAnimationConfig animation, ItemConfig itemConfig, out string? path)
+    {
+        path = null;
+        if (itemConfig.ResolveAsset(animation.Image) is not { } asset)
+            return $"animation image asset '{animation.Image}' is not in Assets";
+        if (asset.Type != AssetType.ImgFile)
+            return $"animation image asset '{animation.Image}' is a {asset.Type}, needs an ImgFile (.tga / .png)";
+        if (!File.Exists(asset.Path))
+            return $"animation image not found: {asset.Path}";
+        if (animation.PeriodMin <= 0)
+            return $"animation period must be > 0 (is {animation.PeriodMin})";
+
+        var info = ReadImageHeader(asset.Path);
+        if (info is null)
+            return $"animation image must be an uncompressed .tga or a .png: {asset.Path}";
+        var (width, hasAlpha) = info.Value;
+        // a non power-of-two width keeps the light static in game; RGBA never animates
+        if (width <= 0 || (width & (width - 1)) != 0)
+            return $"animation image width must be a power of two (is {width}): {asset.Path}";
+        if (hasAlpha)
+            return $"animation image must not have an alpha channel (RGBA images don't animate): {asset.Path}";
+
+        path = asset.Path;
+        return null;
+    }
+
+    /// <summary>Width + alpha from the file header; null if it's not a TGA / PNG this check understands.</summary>
+    internal static (int Width, bool HasAlpha)? ReadImageHeader(string path)
+    {
+        var header = new byte[32];
+        using (var stream = File.OpenRead(path))
+        {
+            if (stream.Read(header, 0, header.Length) < 26)
+                return null;
+        }
+
+        // PNG: IHDR width (big endian) at 16, colour type at 25 (4 = gray + alpha, 6 = RGBA)
+        if (header[0] == 0x89 && header[1] == (byte)'P' && header[2] == (byte)'N' && header[3] == (byte)'G')
+        {
+            int width = (header[16] << 24) | (header[17] << 16) | (header[18] << 8) | header[19];
+            return (width, header[25] is 4 or 6);
+        }
+
+        if (Path.GetExtension(path).Equals(".tga", StringComparison.OrdinalIgnoreCase))
+        {
+            // TGA: image type 2 (true colour) / 3 (gray), 10 / 11 = RLE; width (little endian) at 12, bits per pixel at 16
+            if (header[2] is not (2 or 3 or 10 or 11))
+                return null;
+            int width = header[12] | (header[13] << 8);
+            return (width, header[16] == 32 || (header[17] & 0x0F) != 0);
+        }
+        return null;
+    }
 
     static bool TryFindConfigForLight(string lightName, ConfigIndex configIndex, out LightConfig? lightConfig)
     {

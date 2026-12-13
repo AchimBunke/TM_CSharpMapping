@@ -4,6 +4,8 @@ using System.Numerics;
 using TM_GenericMapping.Items.FbxGbxConversion.Importing;
 using TM_GenericMapping.Items.FbxGbxConversion.Serialization;
 using TM_GenericMapping.Items.MeshCompilation;
+using TM_GenericMapping.Items.SharedParts;
+using GBX.NET.Engines.MwFoundations;
 using TM_GenericMapping.Messaging;
 using static GBX.NET.Engines.Plug.NPlugModelKit_SDataBase;
 
@@ -26,6 +28,9 @@ internal class ConfigIndex
     public Dictionary<string, CPlugFxSystem> LoadedFxSystemsByName { get; set; } = new Dictionary<string, CPlugFxSystem>();
 
     public Dictionary<string, string> OriginalNodes { get; set; } = new();
+
+    // instances of shared part collections (not flattened), found by ResolveInstances
+    public List<PartPlacement> PartPlacements { get; } = [];
 
     public ItemConfig ItemConfig { get; set; } = null!;
 
@@ -50,6 +55,13 @@ internal class ConfigIndex
         return index;
     }
 }
+
+/// <summary>A file written by <see cref="FbxGbxConverter.ConvertPart"/>: absolute path + node class name.</summary>
+public record PartFile(string Path, string Class);
+public record PartConversionResult(List<PartFile> Files);
+
+/// <summary>An instance of a shared part collection: item-space transform (scale 1) + the part files it references.</summary>
+internal record PartPlacement(InstanceConfig Instance, string Collection, List<string> Files, Vector3 Position, Quaternion Rotation);
 
 /// <summary>
 /// Converts FBX scenes into <see cref="NormalizedItem"/>/<see cref="CGameItemModel"/> using the new
@@ -91,6 +103,133 @@ public class FbxGbxConverter
 
         Console.WriteLine(conversionInput.ItemOutputPath);
         return itemResult;
+    }
+
+    /// <summary>
+    /// Converts a shared part: the part's fbx + config (static meshes only) become one static object in part space,
+    /// and every node of it listed in <see cref="ExternalizableNodes"/> (mesh, shape) is written to
+    /// <paramref name="outputDirectory"/> as "&lt;partName&gt;.&lt;ext&gt;.Gbx". Items reference those files through
+    /// <see cref="InstanceCollectionConfig.PartFiles"/>.
+    /// </summary>
+    public ToolResult<PartConversionResult> ConvertPart(FbxGbxConversionInput conversionInput, string outputDirectory, string partName)
+    {
+        var contentCheck = CheckPartContent(conversionInput.ItemConfig, partName);
+        if (contentCheck.IsFailure)
+            return ToolResult.Fail(contentCheck);
+
+        var normalizedItemResult = ConvertToNormalizedItem(conversionInput);
+        if (normalizedItemResult.IsFailure)
+            return ToolResult.Fail(normalizedItemResult);
+
+        var buildSettings = BuildSettings.DefaultFromItem(normalizedItemResult.Value);
+        var partResult = new ItemCompiler().CompileSharedPart(normalizedItemResult.Value, buildSettings,
+            new CompileOptions { Target = ItemModel.Prefab, Optimization = ItemCompilerOptimization.None });
+        if (partResult.IsFailure)
+            return ToolResult.Fail(partResult);
+
+        // externalize: every registered node directly referenced by the part root becomes its own file
+        Directory.CreateDirectory(outputDirectory);
+        var files = new List<PartFile>();
+        foreach (var reference in partResult.Value.EnumerateReferences())
+        {
+            if (reference.Value.Node is not { } node || !ExternalizableNodes.IsExternalizable(node))
+                continue;
+            var path = Path.GetFullPath(Path.Combine(outputDirectory, ExternalizableNodes.FileName(partName, node)));
+            node.Save(path);
+            files.Add(new PartFile(path, node.GetType().Name));
+        }
+        return ToolResult.Success(new PartConversionResult(files), nameof(FbxGbxConverter));
+    }
+
+    /// <summary>A shared part holds geometry + collision only; anything else fails with the list of what was found.</summary>
+    static ToolResult<None> CheckPartContent(ItemConfig config, string partName)
+    {
+        static string Names(IEnumerable<string> names) => string.Join(", ", names.Select(n => $"'{n}'"));
+        var found = new List<string>();
+        if (config.Lights.Count > 0)
+            found.Add($"lights ({Names(config.Lights.Select(l => l.Name))})");
+        if (config.ParticleFx.Count > 0)
+            found.Add($"particle fx ({Names(config.ParticleFx.Select(f => f.Name))})");
+        if (config.VegetTrees.Count > 0)
+            found.Add($"veget trees ({Names(config.VegetTrees.Select(t => t.Name))})");
+        if (config.MovingGroups.Count > 0)
+            found.Add($"moving groups ({Names(config.MovingGroups.Select(m => m.MovingGroupId))})");
+        if (config.Variants.Count > 0)
+            found.Add($"variants ({Names(config.Variants.Select(v => v.Name))})");
+        var special = config.Meshes
+            .Where(m => (m.MeshFlags & (MeshFlags.TriggerEffect | MeshFlags.TriggerWaypoint | MeshFlags.Socket)) != 0)
+            .Select(m => m.Name).ToList();
+        if (special.Count > 0)
+            found.Add($"triggers / spawns ({Names(special)})");
+        var nestedParts = config.InstanceCollections.Where(c => c.PartFiles.Count > 0).Select(c => c.Name).ToList();
+        if (nestedParts.Count > 0)
+            found.Add($"other shared parts ({Names(nestedParts)})");
+
+        if (found.Count == 0)
+            return ToolResult.Success(nameof(FbxGbxConverter));
+        return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.SharedPartUnsupportedContent,
+            $"Shared part '{partName}' can only contain meshes and collision, but it contains {string.Join("; ", found)}. " +
+            "Remove them from the collection, or don't share it.");
+    }
+
+    /// <summary>
+    /// Absolute paths of every external file a node tree references, transitively (an item -> its part files -> their
+    /// textures). Paths are as the references hold them before saving (absolute when created by this converter).
+    /// </summary>
+    public static List<string> ReferencedFiles(CMwNod root)
+    {
+        var files = new List<string>();
+        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenNodes = new HashSet<CMwNod>(ReferenceEqualityComparer.Instance);
+
+        void AddFile(string path)
+        {
+            if (!seenFiles.Add(path))
+                return;
+            files.Add(path);
+            if (!File.Exists(path))
+                return;
+            try
+            {
+                var gbx = GBX.NET.Gbx.ParseHeader(path);
+                foreach (var file in gbx.RefTable?.Files ?? [])
+                    AddFile(Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path)!, gbx.RefTable!.GetFilePath(file))));
+            }
+            catch (Exception)
+            {
+                // not a Gbx (e.g. a .dds image): no further references
+            }
+        }
+
+        void Visit(CMwNod? node)
+        {
+            if (node is null || !seenNodes.Add(node))
+                return;
+            foreach (var reference in node.EnumerateReferences())
+            {
+                if (reference.Value.File is { } file)
+                    AddFile(Path.GetFullPath(file.FilePath));
+                else
+                    Visit(reference.Value.Node);
+            }
+            switch (node)
+            {
+                case CGameItemModel item:
+                    Visit(item.EntityModel);
+                    break;
+                case CPlugPrefab prefab:
+                    foreach (var ent in prefab.Ents ?? [])
+                        Visit(ent.Model);
+                    break;
+                case GBX.NET.Engines.Meta.NPlugItem_SVariantList variantList:
+                    foreach (var variant in variantList.Variants ?? [])
+                        Visit(variant.EntityModel);
+                    break;
+            }
+        }
+
+        Visit(root);
+        return files;
     }
 
     public ToolResult<NormalizedItem> ConvertToNormalizedItem(FbxGbxConversionInput conversionInput)
@@ -275,22 +414,53 @@ public class FbxGbxConverter
             rootModel.Children.Add(entityRef);
         }
 
+        // shared part instances: one entity (and model) each at the instance transform. A part in a moving group gets
+        // that group's movement: it becomes its own dyna next to the group's meshes, moving in sync with them.
+        var partEntities = new List<(EntityRef Entity, string? MovingGroup, string? ParentMovingGroup)>();
+        foreach (var placement in configIndex.PartPlacements.Where(p => IsInVariant(p.Instance.Variant, variant)))
+        {
+            int partKey = item.ModelPool.Keys.Max() + 1;   // the root container is in the pool already
+            item.ModelPool[partKey] = new NormalizedModel { Type = ModelType.ExternalPart, PartFiles = placement.Files.ToList() };
+            var partEntity = new EntityRef { ModelKey = partKey, Position = placement.Position, Rotation = placement.Rotation };
+
+            string? movingGroup = string.IsNullOrEmpty(placement.Instance.MovingGroup) ? null : placement.Instance.MovingGroup;
+            string? parentMovingGroup = null;
+            if (movingGroup is not null)
+            {
+                if (!configIndex.MovingGroupConfigsByName.TryGetValue(movingGroup, out var movingConfig))
+                    return ToolResult.Fail<NormalizedModel>(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.MissingMeshConfig,
+                        $"Instance '{placement.Instance.Name}' of shared part '{placement.Collection}': unknown moving group '{movingGroup}'.");
+                partEntity.KinematicConstraint = MovingGroupConfig.ToKinematicConstraint(movingConfig.KinematicMovement);
+                partEntity.DynaObjectModelParams = MovingGroupConfig.ToInstanceParams(movingConfig.KinematicModel);
+                parentMovingGroup = movingConfig.ParentMovingGroupId;
+            }
+            rootModel.Children.Add(partEntity);
+            partEntities.Add((partEntity, movingGroup, parentMovingGroup));
+        }
+
+        // model key of the first entity moving with a moving group (mesh group first, else a shared part in it)
+        int? MovingGroupModelKey(string movingGroupId)
+        {
+            for (int groupIdx = 0; groupIdx < groups.Count; groupIdx++)
+                if (groups[groupIdx].OriginalGroupId == movingGroupId)
+                    return groupIndexToModelKey[groupIdx];
+            foreach (var part in partEntities)
+                if (part.MovingGroup == movingGroupId)
+                    return part.Entity.ModelKey;
+            return null;
+        }
+
         // resolve relative moving parents now that all groups have model keys
         for (int i = 0; i < groups.Count; i++)
         {
             var group = groups[i];
             if (!string.IsNullOrEmpty(group.RelativeMovingParentGroupId))
-            {
-                for(int groupIdx = 0; groupIdx < groups.Count; groupIdx++)
-                {
-                    if(groups[groupIdx].OriginalGroupId == group.RelativeMovingParentGroupId)
-                    {
-                        var parentIndex = groupIdx;
-                        groupIndexToEntityRef[i].RelativeMovingParentKey = groupIndexToModelKey[parentIndex];
-                        break;
-                    }
-                }
-            }
+                groupIndexToEntityRef[i].RelativeMovingParentKey = MovingGroupModelKey(group.RelativeMovingParentGroupId);
+        }
+        foreach (var part in partEntities)
+        {
+            if (!string.IsNullOrEmpty(part.ParentMovingGroup))
+                part.Entity.RelativeMovingParentKey = MovingGroupModelKey(part.ParentMovingGroup);
         }
 
         var meshResult = FbxMeshConverter.ExtractMeshes(scene, groups, materials, nodes, config, item,
@@ -602,12 +772,67 @@ public class FbxGbxConverter
             }
         }
 
+        ToolResult<None> AddPartPlacement(InstanceConfig instanceDef, InstanceCollectionConfig collection, ImportedNode node)
+        {
+            var files = new List<string>();
+            foreach (var assetId in collection.PartFiles)
+            {
+                if (itemConfig.ResolveAsset(assetId) is not { } asset)
+                    return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.MissingAsset,
+                        $"Shared part '{collection.Name}': unknown asset id '{assetId}'.");
+                if (asset.Type != AssetType.Part)
+                    return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.MissingAsset,
+                        $"Shared part '{collection.Name}': asset '{assetId}' is a {asset.Type}, expected a Part file.");
+                if (!File.Exists(asset.Path))
+                    return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.MissingAsset,
+                        $"Shared part '{collection.Name}': file '{asset.Path}' doesn't exist. Export the part first.");
+                files.Add(asset.Path);
+            }
+
+            // entities have position + rotation only: a scaled instance can't reference unscaled part files
+            if (!Matrix4x4.Decompose(node.GlobalTransform, out var scale, out var rotation, out var position))
+                return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.SharedPartScaled,
+                    $"Instance '{instanceDef.Name}' of shared part '{collection.Name}' has a transform that can't be split into position and rotation.");
+            if (Math.Abs(scale.X - 1) > 1e-3 || Math.Abs(scale.Y - 1) > 1e-3 || Math.Abs(scale.Z - 1) > 1e-3)
+                return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.SharedPartScaled,
+                    $"Instance '{instanceDef.Name}' of shared part '{collection.Name}' is scaled ({scale.X:0.###}, {scale.Y:0.###}, {scale.Z:0.###}). " +
+                    "Shared parts can't be scaled per instance: apply the scale to the part's collection, or don't share it.");
+
+            configIndex.PartPlacements.Add(new PartPlacement(instanceDef, collection.Name, files, position, Quaternion.Normalize(rotation)));
+            return ToolResult.Success(nameof(FbxGbxConverter));
+        }
+
+        // shared part collections nested inside an embedded collection (parts inside parts come later)
+        string? FindNestedPart(InstanceCollectionConfig collection)
+        {
+            foreach (var nestedInstanceName in collection.Instances)
+            {
+                if (!configIndex.InstanceConfigsByName.TryGetValue(nestedInstanceName, out var nested) ||
+                    !configIndex.InstanceCollectionConfigsByName.TryGetValue(nested.Collection, out var nestedCollection))
+                    continue;
+                if (nestedCollection.PartFiles.Count > 0)
+                    return nested.Collection;
+                if (FindNestedPart(nestedCollection) is { } deeper)
+                    return deeper;
+            }
+            return null;
+        }
+
         ToolResult<None> Visit(ImportedNode node)
         {
             if (configIndex.InstanceConfigsByName.TryGetValue(node.Name, out var instanceDef))
             {
                 if (!configIndex.InstanceCollectionConfigsByName.TryGetValue(instanceDef.Collection, out var instanceCollection))
                     return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.MissingInstanceCollection);
+
+                // shared part: the instance references the part files, its content isn't in this fbx
+                if (instanceCollection.PartFiles.Count > 0)
+                    return AddPartPlacement(instanceDef, instanceCollection, node);
+
+                if (FindNestedPart(instanceCollection) is { } nestedPart)
+                    return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.SharedPartNested,
+                        $"Instance '{instanceDef.Name}' (collection '{instanceDef.Collection}') contains an instance of the shared part '{nestedPart}'. " +
+                        "Shared parts can only be placed directly in the item for now: move that instance out of the collection, or don't share it.");
 
                 List<string> flatMeshes = new List<string>();
                 List<string> flatLights = new List<string>();
@@ -631,7 +856,8 @@ public class FbxGbxConverter
                     newConfig.Name = meshNode.Name;
                     configIndex.OriginalNodes[newConfig.Name] = templateConfig.Name;
                     // TODO: overrides
-                    newConfig.Lods = instanceDef.Lods;
+                    // lods of the instance win; without them the objects keep their own (lod variants inside a collection)
+                    newConfig.Lods = instanceDef.Lods?.Count > 0 ? instanceDef.Lods : templateConfig.Lods;
                     newConfig.Group = instanceDef.Name;
                     if (!string.IsNullOrEmpty(instanceDef.Variant))
                         newConfig.Variant = instanceDef.Variant;

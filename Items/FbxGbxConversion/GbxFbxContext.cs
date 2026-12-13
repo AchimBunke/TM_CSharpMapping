@@ -29,6 +29,9 @@ internal class GbxFbxContext
     /// <summary>Moving groups whose parent (a model key) is resolved after the walk.</summary>
     public List<(MovingGroupConfig Group, int ParentModelKey)> PendingMovingParents { get; } = [];
 
+    /// <summary>Shared parts the item references, by their files (GbxPartConverter).</summary>
+    public Dictionary<string, GbxPartSource> Parts { get; } = [];
+
     // Blender cuts names at 63 bytes; the forward converter matches nodes and materials by exact name, so a cut name
     // would lose its config. Stay well below that.
     const int MaxNameLength = 56;
