@@ -79,6 +79,9 @@ public class ItemCompiler
 
         public List<Guid> BuildDynaObjectClusters { get; } = new(); // includes also copied
         public Dictionary<CPlugDynaObjectModel, PendingConstraint> PendingConstraints { get; } = new();
+        // cluster of every dyna ent (by reference): constraint indices count dynas in the prefab's own order, so the
+        // parent of a relative moving group must be looked up there, not in build order
+        public Dictionary<EntRef, Guid> DynaEntClusters { get; } = new(ReferenceEqualityComparer.Instance);
         public Dictionary<NPlugTrigger_SWaypoint, PendingWaypoint> PendingWaypoints { get; } = new();
 
         public Dictionary<string, CMwNod> LoadedAssetsByPath { get; } = new();
@@ -90,6 +93,7 @@ public class ItemCompiler
             nodeRefTable.Clear();
             PendingConstraints.Clear();
             PendingWaypoints.Clear();
+            DynaEntClusters.Clear();
             GuidToRef.Clear();
             BuildDynaObjectClusters.Clear();
             CompileOptions = new();
@@ -370,6 +374,8 @@ public class ItemCompiler
             entRef.Rotation = child.Rotation;
             entRef.Model = modelResult.Value;
             entRef.Params = childModelParams;
+            if (entRef.Model is CPlugDynaObjectModel && settings.EntityClusterAssignments.TryGetValue(child.Id, out var clusterKey))
+                compileContext.DynaEntClusters[entRef] = clusterKey;
 
             ents.Add(entRef);
         }
@@ -1756,10 +1762,13 @@ public class ItemCompiler
             if (!compileContext.PendingConstraints.TryGetValue(dyna, out var pendingConstraint))
                 continue;
 
+            // Ent1/Ent2 are indices into this prefab's dynas in flattened order (the game and ItemParser read them so).
+            // The parent is the first dyna ent built from the parent cluster; -1 = no parent.
             int parentIndex = -1;
-            if (pendingConstraint.ParentCluster.HasValue)
+            if (pendingConstraint.ParentCluster is Guid parentCluster)
             {
-                parentIndex = compileContext.BuildDynaObjectClusters.IndexOf(pendingConstraint.ParentCluster.Value);
+                parentIndex = dynaModelsInItem.FindIndex(d =>
+                    compileContext.DynaEntClusters.TryGetValue(d.ent, out var c) && c == parentCluster);
             }
 
             var kinematicConstraint = BuildKinematicConstraint(pendingConstraint);
