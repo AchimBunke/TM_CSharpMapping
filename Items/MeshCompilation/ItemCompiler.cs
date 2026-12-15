@@ -390,7 +390,7 @@ public class ItemCompiler
         foreach (var v in variants)
         {
             var variant = GbxItemUtils.CreateVariant();
-            variant.Tags = v.Tags;
+            variant.Tags = [.. v.Tags];
             variant.HiddenInManualCycle = v.HiddenInManualCycle;
             var entityResult = BuildEntity(item, v, settings, out _);
             if (entityResult.IsFailure)

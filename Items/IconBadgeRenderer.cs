@@ -46,6 +46,7 @@ public static class IconBadgeRenderer
         ("Dirt", [CPlugSurface.MaterialId.Dirt, CPlugSurface.MaterialId.DirtRoad, CPlugSurface.MaterialId.WetDirtRoad]),
         ("Grass", [CPlugSurface.MaterialId.Green]),                                            // drivable grass: PlatformGrass, CustomGrass
         ("Plastic", [CPlugSurface.MaterialId.Plastic]),
+        ("Tarmac", [CPlugSurface.MaterialId.Tarmac]),                                          // id 79, Nadeo-internal "RoadVista" (2026-12 update)
         ("Asphalt", [CPlugSurface.MaterialId.Asphalt, CPlugSurface.MaterialId.WetAsphalt, CPlugSurface.MaterialId.RoadSynthetic]),
         ("Concrete", [CPlugSurface.MaterialId.Concrete, CPlugSurface.MaterialId.Pavement, CPlugSurface.MaterialId.WetPavement,
                       CPlugSurface.MaterialId.PavementStair, CPlugSurface.MaterialId.Rock, CPlugSurface.MaterialId.Stone]),
