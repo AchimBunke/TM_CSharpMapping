@@ -120,6 +120,7 @@ public class FbxGbxConverter
         var normalizedItemResult = ConvertToNormalizedItem(conversionInput);
         if (normalizedItemResult.IsFailure)
             return ToolResult.Fail(normalizedItemResult);
+        AddCollisionOnlyPlaceholder(normalizedItemResult.Value);
 
         var buildSettings = BuildSettings.DefaultFromItem(normalizedItemResult.Value);
         var partResult = new ItemCompiler().CompileSharedPart(normalizedItemResult.Value, buildSettings,
@@ -139,6 +140,170 @@ public class FbxGbxConverter
             files.Add(new PartFile(path, node.GetType().Name));
         }
         return ToolResult.Success(new PartConversionResult(files), nameof(FbxGbxConverter));
+    }
+
+    /// <summary>Size of the placeholder triangle of a collision-only part (single triangle and 1 mm / 1 cm cubes tested in game: invisible, no crash).</summary>
+    const float CollisionOnlyPlaceholderSize = 0.001f;
+
+    /// <summary>"Below" collision placeholder: metres below the group's meshes (TM space, the group's own -Y).</summary>
+    const float CollisionPlaceholderBelow = 10000f;
+
+    /// <summary>
+    /// A part with collision but no visible mesh gets a tiny visible, not collidable triangle in the middle of its collision.
+    /// The game needs real mesh geometry in a static object of a prefab and in a dyna (no mesh, an empty mesh or a
+    /// visual without triangles crash: Items/Claude/RequiredNodes), so a part file pair (.Mesh.Gbx + .Shape.Gbx)
+    /// works for every use: static, moving, with or without other meshes in the item.
+    /// </summary>
+    static void AddCollisionOnlyPlaceholder(NormalizedItem item)
+    {
+        var models = item.ModelPool.Values.Where(m => m.Meshes.Count > 0).ToList();
+        if (models.Any(m => m.Meshes.Any(r => r.Properties.HasFlag(MeshProperties.Visible))))
+            return;
+        var model = models.FirstOrDefault(m => m.Meshes.Any(r => r.Properties.HasFlag(MeshProperties.Collidable)));
+        if (model is null)
+            return;   // nothing at all: CompileSharedPart reports it
+
+        // centre of the collision meshes' bounds (model space)
+        var collision = model.Meshes.Where(r => r.Properties.HasFlag(MeshProperties.Collidable)).ToList();
+        var positions = collision.SelectMany(r => item.MeshPool[r.MeshKey].Positions).ToList();
+        var min = new Vector3(positions.Min(p => p.X), positions.Min(p => p.Y), positions.Min(p => p.Z));
+        var max = new Vector3(positions.Max(p => p.X), positions.Max(p => p.Y), positions.Max(p => p.Z));
+        var mesh = PlaceholderTriangle((min + max) / 2, CollisionOnlyPlaceholderSize / 2);
+
+        int meshKey = item.MeshPool.Count == 0 ? 0 : item.MeshPool.Keys.Max() + 1;
+        item.MeshPool[meshKey] = mesh;
+        model.Meshes.Add(new MeshRef
+        {
+            MeshKey = meshKey,
+            MaterialKey = collision[0].MaterialKey,   // a material the part has already, no extra files
+            Properties = MeshProperties.Enabled | MeshProperties.Visible,
+            PreLightGenerator = GbxItemUtils.ComputePreLightGenFromMeshData(mesh),
+        });
+    }
+
+    /// <summary>
+    /// A collision-only part (written by <see cref="ConvertPart"/>): its mesh file is only the tiny placeholder.
+    /// Returns its shape file.
+    /// </summary>
+    static string? CollisionOnlyPartShape(IEnumerable<string> files)
+    {
+        string? meshFile = null, shapeFile = null;
+        foreach (var f in files)
+        {
+            var cls = ExternalizableNodes.ClassOfFile(f);
+            if (cls == typeof(CPlugSolid2Model)) meshFile = f;
+            else if (cls == typeof(CPlugSurface)) shapeFile = f;
+        }
+        if (meshFile is null || shapeFile is null)
+            return null;
+        if (GBX.NET.Gbx.ParseNode(meshFile) is not CPlugSolid2Model solid || solid.Visuals is not { Count: 1 } visuals
+            || visuals[0] is not CPlugVisualIndexedTriangles { VertexStreams: [{ Positions: { Length: > 0 } positions }] })
+            return null;
+        float extent = Math.Max(positions.Max(p => p.X) - positions.Min(p => p.X),
+            Math.Max(positions.Max(p => p.Y) - positions.Min(p => p.Y), positions.Max(p => p.Z) - positions.Min(p => p.Z)));
+        return extent <= CollisionOnlyPlaceholderSize * 1.5f ? shapeFile : null;
+    }
+
+    /// <summary>moving group nodes the user made collidable (else the group's dyna has no DynaShape of its own)</summary>
+    static bool HasOwnCollision(NodeDefGroup group)
+        => group.Nodes.Any(n => !n.NodeDef.NodeConfig.MeshFlags.HasFlag(MeshFlags.NonCollidable));
+
+    /// <summary>
+    /// The shape of a collision-only part becomes the collision of its moving group's dyna (copied, in group space)
+    /// when the group has no collision of its own: the user's own collision, nothing generated. The part then needs no
+    /// dyna of its own.
+    /// </summary>
+    static ToolResult<None> MergePartShapeIntoGroup(NormalizedItem item, NormalizedModel model, string shapeFile,
+        PartPlacement placement, Vector3 anchorPos, Quaternion anchorRot)
+    {
+        if (GBX.NET.Gbx.ParseNode(shapeFile) is not CPlugSurface { Surf: CPlugSurface.Mesh surfMesh } || surfMesh.Triangles is null)
+            return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.FbxGbxConverter.SharedPartFile,
+                $"Shared part '{placement.Collection}': '{Path.GetFileName(shapeFile)}' is not a mesh collision shape.");
+        var toGroup = Quaternion.Inverse(anchorRot);
+        var triangles = surfMesh.Triangles;
+        var shape = new NormalizedShape
+        {
+            Positions = surfMesh.Vertices.Select(v =>
+            {
+                var world = placement.Position + Vector3.Transform(new Vector3(v.X, v.Y, v.Z), placement.Rotation);
+                var local = Vector3.Transform(world - anchorPos, toGroup);
+                return new GBX.NET.Vec3(local.X, local.Y, local.Z);
+            }).ToArray(),
+            Indices = triangles.SelectMany(t => new[] { t.Indices.X, t.Indices.Y, t.Indices.Z }).ToArray(),
+            SurfaceMaterialIds = triangles.Select(t => (CPlugSurface.MaterialId)t.U02).ToArray(),
+            SurfaceGameplayIds = triangles.Select(t => (CPlugSurface.GameplayId)t.U03).ToArray(),
+        };
+        AddGroupShape(item, model, shape);
+        return ToolResult.Success(nameof(FbxGbxConverter));
+    }
+
+    /// <summary>static + dynamic slot, as for a collidable mesh of a moving group (one shape, two refs)</summary>
+    static void AddGroupShape(NormalizedItem item, NormalizedModel model, NormalizedShape shape)
+    {
+        int shapeKey = item.ShapePool.Count == 0 ? 0 : item.ShapePool.Keys.Max() + 1;
+        item.ShapePool[shapeKey] = shape;
+        model.Shapes.Add(new ShapeRef { ShapeKey = shapeKey, Role = ShapeRole.Static });
+        model.Shapes.Add(new ShapeRef { ShapeKey = shapeKey, Role = ShapeRole.Dynamic });
+    }
+
+    /// <summary>
+    /// A moving group still without collision: the placeholder the user chose (<see cref="MovingGroupConfig.CollisionPlaceholder"/>),
+    /// else a clear error (the game crashes on a dyna without DynaShape, RequiredNodes D03/D05). Never added silently:
+    /// any generated collision can be hit (CollisionOnlyParts CO_04 / CO_07).
+    /// </summary>
+    static ToolResult<None> EnsureGroupCollision(NormalizedItem item, NormalizedModel model, string groupId, string? placeholder)
+    {
+        if (model.Shapes.Count > 0 || model.Meshes.Any(r => r.Properties.HasFlag(MeshProperties.Collidable)))
+            return ToolResult.Success(nameof(FbxGbxConverter));
+        var positions = model.Meshes.SelectMany(r => item.MeshPool[r.MeshKey].Positions).ToList();
+        var center = positions.Count == 0 ? Vector3.Zero : new Vector3(
+            (positions.Min(p => p.X) + positions.Max(p => p.X)) / 2,
+            (positions.Min(p => p.Y) + positions.Max(p => p.Y)) / 2,
+            (positions.Min(p => p.Z) + positions.Max(p => p.Z)) / 2);
+        NormalizedShape shape;
+        switch (placeholder)
+        {
+            case "Point":
+            case "Below":
+            {
+                // one zero-area triangle (all corners on one point): a valid DynaShape (CollisionOnlyParts CO_06 / CO_10),
+                // nothing with an extent to hit (a zero-area LINE collides, CO_07). "Below": 10 km down, TM space (Y up)
+                // in the group's own frame: a rotating group swings it around its pivot
+                var at = placeholder == "Below" ? center - new Vector3(0, CollisionPlaceholderBelow, 0) : center;
+                var p = new GBX.NET.Vec3(at.X, at.Y, at.Z);
+                shape = new NormalizedShape { Positions = [p, p, p], Indices = [0, 1, 2] };
+                break;
+            }
+            default:
+                return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.ItemCompiler.MissingDynaCollisionShape,
+                    $"Moving group '{groupId}' has no collision: make one of its meshes collidable, add a collision-only shared part " +
+                    "to the group, or let the converter generate a placeholder collision (moving group setting).");
+        }
+        int triangles = shape.Indices.Length / 3;
+        shape.SurfaceMaterialIds = Enumerable.Repeat(CPlugSurface.MaterialId.Concrete, triangles).ToArray();
+        shape.SurfaceGameplayIds = Enumerable.Repeat(CPlugSurface.GameplayId.None, triangles).ToArray();
+        AddGroupShape(item, model, shape);
+        return ToolResult.Success(nameof(FbxGbxConverter));
+    }
+
+    /// <summary>
+    /// One flat triangle around <paramref name="center"/>, in the XZ plane facing up (+Y), corners <paramref name="half"/>
+    /// from the centre: the smallest real geometry (a zero-area triangle doesn't count as a mesh, RequiredNodes S06/D08).
+    /// </summary>
+    static NormalizedMesh PlaceholderTriangle(Vector3 center, float half)
+    {
+        GBX.NET.Vec3 P(float x, float z) => new(center.X + x * half, center.Y, center.Z + z * half);
+        var up = new GBX.NET.Vec3(0, 1, 0);
+        GBX.NET.Vec2[] uvs = [new(0, 0), new(1, 0), new(0, 1)];
+        return new NormalizedMesh
+        {
+            Name = "CollisionOnlyPlaceholder",
+            Positions = [P(-1, -1), P(-1, 1), P(1, -1)],   // counter-clockwise seen from above
+            Normals = [up, up, up],
+            TexCoords0 = uvs,
+            LightmapCoords = uvs,
+            Indices = [0, 1, 2],
+        };
     }
 
     /// <summary>A shared part holds geometry + collision only; anything else fails with the list of what was found.</summary>
@@ -419,6 +584,20 @@ public class FbxGbxConverter
         var partEntities = new List<(EntityRef Entity, string? MovingGroup, string? ParentMovingGroup)>();
         foreach (var placement in configIndex.PartPlacements.Where(p => IsInVariant(p.Instance.Variant, variant)))
         {
+            // collision-only part in a moving group without collision of its own: its shape becomes the group's collision
+            if (!string.IsNullOrEmpty(placement.Instance.MovingGroup))
+            {
+                int groupIdx = groups.FindIndex(g => g.OriginalGroupId == placement.Instance.MovingGroup && g.Type == ModelType.Dynamic);
+                if (groupIdx >= 0 && !HasOwnCollision(groups[groupIdx]) && CollisionOnlyPartShape(placement.Files) is { } shapeFile)
+                {
+                    var merged = MergePartShapeIntoGroup(item, item.ModelPool[groupIndexToModelKey[groupIdx]], shapeFile, placement,
+                        groupIndexToAnchorPosition[groupIdx], groupIndexToAnchorRotation[groupIdx]);
+                    if (merged.IsFailure)
+                        return ToolResult.Fail(merged);
+                    continue;
+                }
+            }
+
             int partKey = item.ModelPool.Keys.Max() + 1;   // the root container is in the pool already
             item.ModelPool[partKey] = new NormalizedModel { Type = ModelType.ExternalPart, PartFiles = placement.Files.ToList() };
             var partEntity = new EntityRef { ModelKey = partKey, Position = placement.Position, Rotation = placement.Rotation };
@@ -467,6 +646,17 @@ public class FbxGbxConverter
             groupIndexToModelKey, groupIndexToAnchorPosition, groupIndexToAnchorRotation, reuseCache);
         if (meshResult.IsFailure)
             return ToolResult.Fail(meshResult);
+
+        for (int i = 0; i < groups.Count; i++)
+        {
+            if (groups[i].Type != ModelType.Dynamic)
+                continue;
+            string groupId = groups[i].OriginalGroupId ?? groups[i].GroupKey;
+            var placeholder = configIndex.MovingGroupConfigsByName.GetValueOrDefault(groupId)?.CollisionPlaceholder;
+            var ensured = EnsureGroupCollision(item, item.ModelPool[groupIndexToModelKey[i]], groupId, placeholder);
+            if (ensured.IsFailure)
+                return ToolResult.Fail(ensured);
+        }
 
         var lightResult = AssignLightsToGroups(item, lights, groups, groupIndexToModelKey, groupIndexToAnchorPosition, groupIndexToAnchorRotation);
         if (lightResult.IsFailure)

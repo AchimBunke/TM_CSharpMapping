@@ -422,6 +422,15 @@ public class MovingGroupConfig
     [JsonPropertyName("RotationAnchorNode")]
     public string? RotationAnchorNode { get; set; } = null;
 
+    /// <summary>
+    /// Collision the converter generates when the group has none of its own (a dyna needs a DynaShape, the game crashes
+    /// without one): null = none (the conversion fails), "Point" = one zero-area triangle in the middle of the group's
+    /// meshes, "Below" = the same zero-area triangle 10 km below them (TM space, the group's own -Y). Both are real collision: not noticed in tests, but not guaranteed
+    /// unhittable (Items/Claude/CollisionOnlyParts CO_06 / CO_08), so the user opts in.
+    /// </summary>
+    [JsonPropertyName("CollisionPlaceholder")]
+    public string? CollisionPlaceholder { get; set; } = null;
+
     [JsonPropertyName("KinematicMovement")]
     public KinematicMovement KinematicMovement
     {
