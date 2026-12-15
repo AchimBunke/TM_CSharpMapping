@@ -246,6 +246,15 @@ public class FbxGbxConverter
         model.Shapes.Add(new ShapeRef { ShapeKey = shapeKey, Role = ShapeRole.Dynamic });
     }
 
+    /// <summary>a NotCollidable material (water, decals) adds no collision triangles (ItemCompiler skips them)</summary>
+    static bool HasPhysics(NormalizedItem item, MeshRef meshRef)
+    {
+        if (!item.MaterialPool.TryGetValue(meshRef.MaterialKey, out var mat))
+            return true;
+        var id = mat.Type == MaterialType.TextureSet ? mat.TextureAssets?.SurfacePhysicsId : mat.MaterialUserInst?.SurfacePhysicId;
+        return id is not null && id != CPlugSurface.MaterialId.NotCollidable;
+    }
+
     /// <summary>
     /// A moving group still without collision: the placeholder the user chose (<see cref="MovingGroupConfig.CollisionPlaceholder"/>),
     /// else a clear error (the game crashes on a dyna without DynaShape, RequiredNodes D03/D05). Never added silently:
@@ -253,7 +262,7 @@ public class FbxGbxConverter
     /// </summary>
     static ToolResult<None> EnsureGroupCollision(NormalizedItem item, NormalizedModel model, string groupId, string? placeholder)
     {
-        if (model.Shapes.Count > 0 || model.Meshes.Any(r => r.Properties.HasFlag(MeshProperties.Collidable)))
+        if (model.Shapes.Count > 0 || model.Meshes.Any(r => r.Properties.HasFlag(MeshProperties.Collidable) && HasPhysics(item, r)))
             return ToolResult.Success(nameof(FbxGbxConverter));
         var positions = model.Meshes.SelectMany(r => item.MeshPool[r.MeshKey].Positions).ToList();
         var center = positions.Count == 0 ? Vector3.Zero : new Vector3(
@@ -277,7 +286,7 @@ public class FbxGbxConverter
             default:
                 return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.ItemCompiler.MissingDynaCollisionShape,
                     $"Moving group '{groupId}' has no collision: make one of its meshes collidable, add a collision-only shared part " +
-                    "to the group, or let the converter generate a placeholder collision (moving group setting).");
+                    "to the group, or let the converter generate a placeholder collision (export setting 'Moving Group w/o Collision').");
         }
         int triangles = shape.Indices.Length / 3;
         shape.SurfaceMaterialIds = Enumerable.Repeat(CPlugSurface.MaterialId.Concrete, triangles).ToArray();

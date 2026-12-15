@@ -1224,7 +1224,10 @@ public class ItemCompiler
 
         surface.Surf.GameplayMainDir = gameplayMainDir;
 
-        ChunkSafeItemOperations.SetSurfaceGameplayId(surface, 0u);
+        if (trigger)
+            ChunkSafeItemOperations.SetSurfaceGameplayId(surface, 0u);
+        else
+            ChunkSafeItemOperations.SetSurfaceMaterialSlots(surface);
 
 
         return surface;
@@ -1661,16 +1664,21 @@ public class ItemCompiler
                 throw new InvalidOperationException($"Unexpected geometry source type: {geometrySource.GetType().Name}");
             }
 
+            // vertices are added when a kept triangle uses them (skipped triangles leave none behind)
+            var sourcePositionsArray = sourcePositions.ToArray();
             Dictionary<int, int> localPositionToGlobalPosition = new Dictionary<int, int>();
-            for(int i = 0; i < sourcePositions.Length; i++)
+            int Global(int local)
             {
-                var p = sourcePositions[i];
-                if(!positionMap.TryGetValue(p, out var globalIndex))
+                if (localPositionToGlobalPosition.TryGetValue(local, out var mapped))
+                    return mapped;
+                var p = sourcePositionsArray[local];
+                if (!positionMap.TryGetValue(p, out var globalIndex))
                 {
                     globalIndex = positionMap.Count;
                     positionMap[p] = globalIndex;
                 }
-                localPositionToGlobalPosition[i] = globalIndex;
+                localPositionToGlobalPosition[local] = globalIndex;
+                return globalIndex;
             }
 
             for (int i = 0; i < sourceIndices.Length; i += 3)
@@ -1690,12 +1698,17 @@ public class ItemCompiler
                 else
                     surfaceGameplayId = GameplayId.None;
 
+                // not collidable (water, decals, ...): no collision triangle at all, like Nadeo's shapes. Kept, the
+                // game would take the triangle's physics from its surface slot and could make it collide.
+                if (!trigger && materialId == MaterialId.NotCollidable)
+                    continue;
+
                 triangles.Add(new CPlugSurface.Mesh.Triangle
                 {
                     Indices = new Int3(
-                        localPositionToGlobalPosition[sourceIndices[i]],
-                        localPositionToGlobalPosition[sourceIndices[i + 1]],
-                        localPositionToGlobalPosition[sourceIndices[i + 2]]),
+                        Global(sourceIndices[i]),
+                        Global(sourceIndices[i + 1]),
+                        Global(sourceIndices[i + 2])),
                     SurfaceIndex = 0,
                     U02 = trigger ? (byte)0 : (byte)materialId,
                     U03 = trigger ? (byte)0 : (byte)surfaceGameplayId,
@@ -1755,11 +1768,10 @@ public class ItemCompiler
                 dynaModelsInItem.Add((flatEnts[i].parent, flatEnts[i].entRef, dynaModel));
         }
 
+        var constraints = new List<(int dynaIndex, int parentIndex, PendingConstraint pending)>();
         for (int i = 0; i < dynaModelsInItem.Count; ++i)
         {
-            var (prefabParent, _, dyna) = dynaModelsInItem[i];
-
-            if (!compileContext.PendingConstraints.TryGetValue(dyna, out var pendingConstraint))
+            if (!compileContext.PendingConstraints.TryGetValue(dynaModelsInItem[i].dynaModel, out var pendingConstraint))
                 continue;
 
             // Ent1/Ent2 are indices into this prefab's dynas in flattened order (the game and ItemParser read them so).
@@ -1770,7 +1782,23 @@ public class ItemCompiler
                 parentIndex = dynaModelsInItem.FindIndex(d =>
                     compileContext.DynaEntClusters.TryGetValue(d.ent, out var c) && c == parentCluster);
             }
+            constraints.Add((i, parentIndex, pendingConstraint));
+        }
 
+        // parents first: a constraint whose parent dyna's constraint comes later in the ents crashed the game
+        // (chained moving groups, TinyFactory Shell). Stable sort by chain depth keeps the dyna order otherwise.
+        var parentOf = constraints.ToDictionary(c => c.dynaIndex, c => c.parentIndex);
+        int Depth(int dynaIndex)
+        {
+            int depth = 0;
+            for (int p = parentOf.GetValueOrDefault(dynaIndex, -1); p >= 0 && depth <= parentOf.Count; p = parentOf.GetValueOrDefault(p, -1))
+                depth++;
+            return depth;
+        }
+
+        foreach (var (i, parentIndex, pendingConstraint) in constraints.OrderBy(c => Depth(c.dynaIndex)))
+        {
+            var prefabParent = dynaModelsInItem[i].prefab;
             var kinematicConstraint = BuildKinematicConstraint(pendingConstraint);
             var kcParams = new NPlugDyna_SPrefabConstraintParams()
             {
@@ -2778,7 +2806,10 @@ public class ItemCompiler
         if (shape is null)
             target.Shape = staticObject.Shape;
         else if (staticObjectShape is not null)
+        {
             MergeSurface(shape, staticObjectShape);
+            ChunkSafeItemOperations.SetSurfaceMaterialSlots(shape);   // slots of both parts
+        }
     }
     void MergeSolid2Model(CPlugSolid2Model target, CPlugSolid2Model solid2Model)
     {

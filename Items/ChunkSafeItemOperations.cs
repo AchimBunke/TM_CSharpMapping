@@ -54,6 +54,34 @@ public static class ChunkSafeItemOperations
         var chunk = surface.GetChunk<Chunk0900C003>()!;
         chunk.U04 = [gameplayId];
     }
+    /// <summary>
+    /// Collision (not trigger) surface: one material slot per physics id, in order of first use, each triangle's
+    /// SurfaceIndex pointing at the slot of its own id (U02). Chunk 0x0900C003 U04 is that slot -> physics id table,
+    /// as in Nadeo's items (ObstaclePusher: U02 [4, 77, 4]). Moving parts (dyna shapes) take their physics from the
+    /// slot, not from the triangle: a single slot 0 made every moving mesh Concrete.
+    /// </summary>
+    public static void SetSurfaceMaterialSlots(CPlugSurface surface)
+    {
+        var chunk = surface.GetChunk<Chunk0900C003>()!;
+        if (surface.Surf is not Mesh mesh || mesh.Triangles is not { Length: > 0 } triangles)
+        {
+            chunk.U04 = [0];
+            return;
+        }
+        var slots = new List<ushort>();
+        for (int i = 0; i < triangles.Length; i++)
+        {
+            ushort id = (ushort)triangles[i].U02;
+            int slot = slots.IndexOf(id);
+            if (slot < 0)
+            {
+                slot = slots.Count;
+                slots.Add(id);
+            }
+            triangles[i] = triangles[i] with { SurfaceIndex = (short)slot };
+        }
+        chunk.U04 = slots.ToArray();
+    }
     public static ushort GetSurfaceGameplayId(CPlugSurface surface)
     {
         var chunk = surface.GetChunk<Chunk0900C003>();
