@@ -4,7 +4,7 @@ using TM_GenericMapping.Messaging;
 
 namespace TM_GenericMapping.Items;
 
-public record ItemVariantInput(CGameItemModel ItemModel, Dictionary<string, string> Tags, bool HiddenInManualCycle);
+public record ItemVariantInput(CGameItemModel ItemModel, List<KeyValuePair<string, string>> Tags, bool HiddenInManualCycle);
 
 public class VariantItemBuilder
 {

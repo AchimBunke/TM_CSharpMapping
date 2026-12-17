@@ -8,7 +8,8 @@ public class VariantItemConfig
     public string Name { get; set; } = string.Empty;
 
     [JsonPropertyName("Tags")]
-    public Dictionary<string, string> Tags { get; set; } = new();
+    [JsonConverter(typeof(TagListJsonConverter))]
+    public List<KeyValuePair<string, string>> Tags { get; set; } = [];
 
     [JsonPropertyName("HiddenInManualCycle")]
     public bool HiddenInManualCycle { get; set; }

@@ -245,7 +245,7 @@ public abstract class EntityRefBase : RefBase
 }
 public class NormalizedVariant : EntityRefBase
 {
-    public Dictionary<string, string> Tags { get; set; } = [];
+    public List<KeyValuePair<string, string>> Tags { get; set; } = [];
     public bool HiddenInManualCycle { get; set; }
 }
 public class EntityRef : EntityRefBase

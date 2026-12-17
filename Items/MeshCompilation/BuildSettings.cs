@@ -71,7 +71,7 @@ public sealed class ClusterSettings
 public sealed class VariantSetting
 {
     public Guid VariantKey { get; set; }
-    public Dictionary<string, string> Tags { get; set; } = [];
+    public List<KeyValuePair<string, string>> Tags { get; set; } = [];
     public bool HiddenInManualCycle { get; set; }
 }
 
@@ -165,7 +165,7 @@ public sealed class BuildSettings
 
                 foreach (var v in model.Variants)
                 {
-                    settings.Variants.Add(new VariantSetting { VariantKey = v.Id, Tags = new(v.Tags), HiddenInManualCycle = v.HiddenInManualCycle });
+                    settings.Variants.Add(new VariantSetting { VariantKey = v.Id, Tags = [.. v.Tags], HiddenInManualCycle = v.HiddenInManualCycle });
                     Visit(item.ModelPool[v.ModelKey], v, v.ModelKey);
                 }
             }

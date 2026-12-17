@@ -470,7 +470,7 @@ public class FbxGbxConverter
                 variantList.Variants.Add(new NormalizedVariant
                 {
                     ModelKey = containerKey,
-                    Tags = new Dictionary<string, string>(variantConfig.Tags),
+                    Tags = [.. variantConfig.Tags],
                     HiddenInManualCycle = variantConfig.HiddenInManualCycle,
                 });
             }

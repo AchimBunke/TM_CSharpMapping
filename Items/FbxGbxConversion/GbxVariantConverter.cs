@@ -20,7 +20,7 @@ internal static class GbxVariantConverter
         var config = new VariantItemConfig
         {
             Name = ctx.UniqueName($"Variant_{index + 1}"),
-            Tags = new Dictionary<string, string>(variant.Tags),
+            Tags = [.. variant.Tags],
             HiddenInManualCycle = variant.HiddenInManualCycle,
         };
         ctx.Config.Variants.Add(config);

@@ -1706,7 +1706,7 @@ public class ItemParser
 
         var normVariant = new NormalizedVariant()
         {
-            Tags = variant.Tags.ToDictionary(),
+            Tags = [.. variant.Tags],
             HiddenInManualCycle = variant.HiddenInManualCycle,
         };
         container.Variants.Add(normVariant);
