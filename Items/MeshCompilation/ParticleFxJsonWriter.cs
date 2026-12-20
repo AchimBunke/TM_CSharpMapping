@@ -28,6 +28,10 @@ public sealed partial class ParticleFxJsonWriter
 
     /// <summary>What a named bitmap file reference is written as. Default: its file path.</summary>
     public Func<string, string>? BitmapReference { get; set; }
+    /// <summary>What a sound file reference (EffectNode.Sound, a .Sound.Gbx) is written as. Default: its file path.</summary>
+    public Func<string, string>? SoundReference { get; set; }
+    /// <summary>What a sound embedded in the fx (no file) is written as, null = left empty with a warning.</summary>
+    public Func<CPlugSound, string, string?>? EmbeddedSound { get; set; }
 
     const BindingFlags Inst = BindingFlags.Public | BindingFlags.Instance;
     static readonly HashSet<string> SkippedMembers = ["GameVersion", "Chunks", "References", "Id", "Ignore"];
@@ -104,6 +108,18 @@ public sealed partial class ParticleFxJsonWriter
                     return BitmapReference is null ? refFile.FilePath : BitmapReference(refFile.FilePath);
                 if (SafeGet(get) is not null)
                     Warnings.Add($"{path}: embedded bitmap is not supported, left empty (pick a bitmap asset)");
+                return "";
+            }
+            if (typeof(CPlugSound).IsAssignableFrom(under))
+            {
+                if (refFile is not null)
+                    return SoundReference is null ? refFile.FilePath : SoundReference(refFile.FilePath);
+                if (SafeGet(get) is CPlugSound embedded)
+                {
+                    if (EmbeddedSound?.Invoke(embedded, path) is { } id)
+                        return id;
+                    Warnings.Add($"{path}: embedded sound is not supported, left empty (pick a Sound asset)");
+                }
                 return "";
             }
             if (IsReferenceOnly(under))
@@ -184,11 +200,14 @@ public sealed partial class ParticleFxJsonWriter
     {
         var t = value.GetType();
         var props = new JsonObject();
+        // archive structs with node members (CPlugFxSystem.EffectNode.Sound) expose their file references like nodes
+        var refs = t.GetProperty("References", Inst)?.GetValue(value);
         foreach (var p in t.GetProperties(Inst))
         {
             if (!IsDataMember(p))
                 continue;
-            props[p.Name] = WriteMember(p.PropertyType, () => p.GetValue(value), null, named: false, $"{path}.{p.Name}");
+            var refFile = refs is null ? null : FileOf(refs.GetType().GetProperty(p.Name, Inst)?.GetValue(refs));
+            props[p.Name] = WriteMember(p.PropertyType, () => p.GetValue(value), refFile, named: false, $"{path}.{p.Name}");
         }
         return new JsonObject { ["$struct"] = $"{t.DeclaringType!.Name}.{t.Name}", ["props"] = props };
     }

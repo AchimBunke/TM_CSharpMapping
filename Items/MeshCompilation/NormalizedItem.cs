@@ -91,6 +91,12 @@ public enum AssetType
     /// of embedding the geometry. Which slot it fills is read from the file's node class, not from its name.
     /// </summary>
     Part,
+    /// <summary>
+    /// Sound file (.Sound.Gbx, a CPlugSound written by blendermania-dotnet convert-asset or copied from the game),
+    /// referenced by particle fx sound emitters (CPlugFxSystem EffectNode Type 5) like the veget tree bitmaps:
+    /// not embedded, its audio file stays an external file next to it.
+    /// </summary>
+    Sound,
 }
 public class NormalizedMaterial
 {

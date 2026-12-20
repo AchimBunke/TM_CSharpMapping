@@ -27,6 +27,10 @@ public record GbxFbxResult(ItemConfig Config, ImportedScene Scene, IReadOnlyList
 /// </summary>
 public class GbxFbxConverter(DMaterialLibrary materialLibrary)
 {
+    /// <summary>Folder for nodes embedded in the item that are written out as their own file (particle fx sounds,
+    /// <see cref="GbxFxConverter"/>): &lt;folder&gt;/&lt;item name&gt;/. Null = they are left out with a warning.</summary>
+    public string? ExtractDirectory { get; init; }
+
     /// <param name="itemFilePath">Where the item was loaded from: texture and bitmap references in the Gbx are relative to it.</param>
     public ToolResult<GbxFbxResult> Convert(CGameItemModel item, string? itemFilePath = null)
     {
@@ -43,6 +47,8 @@ public class GbxFbxConverter(DMaterialLibrary materialLibrary)
             Item = item,
             MaterialLibrary = materialLibrary,
             ItemDirectory = itemFilePath is null ? null : Path.GetDirectoryName(Path.GetFullPath(itemFilePath)),
+            ItemFilePath = itemFilePath is null ? null : Path.GetFullPath(itemFilePath),
+            ExtractDirectory = ExtractDirectory,
         };
 
         foreach (var warning in item.ParseWarnings)

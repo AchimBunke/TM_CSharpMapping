@@ -116,6 +116,7 @@ internal static class FbxParticleFxConverter
         {
             // particle bitmap slots expect a CPlugBitmap (.Texture.Gbx); raw images only fit TextureSet image slots
             AssetType.Bitmap => typeof(CPlugBitmap),
+            AssetType.Sound => typeof(CPlugSound),
             AssetType.ImgFile => throw new InvalidDataException($"asset '{assetId}' is an ImgFile, particle fx need a Bitmap asset (.Texture.Gbx)"),
             // TODO: Material/Shader references once custom particle materials are needed
             AssetType.Material or AssetType.Shader => throw new NotSupportedException($"asset '{assetId}': {asset.Type} assets are not supported for particle fx yet"),

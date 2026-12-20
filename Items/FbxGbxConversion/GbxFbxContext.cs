@@ -11,6 +11,11 @@ internal class GbxFbxContext
     public required DMaterialLibrary MaterialLibrary { get; init; }
     /// <summary>Folder of the item file. Gbx file references (TextureSets, tree bitmaps) are relative to it.</summary>
     public string? ItemDirectory { get; init; }
+    /// <summary>The item file (its name names extracted files).</summary>
+    public string? ItemFilePath { get; init; }
+    /// <summary>Where nodes embedded in the item that the config can only reference as files (sounds of particle fx)
+    /// are written. Null = they are left out with a warning.</summary>
+    public string? ExtractDirectory { get; init; }
 
     public ItemConfig Config { get; } = new();
     public ImportedScene Scene { get; } = new() { RootNode = new ImportedNode { Name = "Root", LocalTransform = System.Numerics.Matrix4x4.Identity, GlobalTransform = System.Numerics.Matrix4x4.Identity } };
