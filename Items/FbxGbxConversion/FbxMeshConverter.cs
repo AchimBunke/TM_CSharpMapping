@@ -26,6 +26,12 @@ internal class SocketDef
 internal class MeshReuseCache
 {
     internal Dictionary<(int SourceMeshIndex, FbxMeshConverter.QuantizedMatrix LocalTransform, CPlugMaterialUserInst? Material), int> Entries { get; } = new();
+
+    /// <summary>
+    /// Lightmap fit applied to a pooled mesh (see FbxMeshConverter.FitLightmapCoords): the coords as they came from the
+    /// source and the offset/scale they were fitted with, so a mesh reused by another group is fitted from its source.
+    /// </summary>
+    internal Dictionary<NormalizedMesh, (Vec2[] Source, Vector2 Offset, float Scale)> LightmapFits { get; } = new(ReferenceEqualityComparer.Instance);
 }
 
 internal class FbxMeshConverter
@@ -196,7 +202,8 @@ internal class FbxMeshConverter
         // anchor-relative) can still differ by floating-point rounding noise. Comparing raw bits would make
         // the cache miss in that case and defeat mesh reuse/instancing.
         // Pass one MeshReuseCache for the whole item so meshes are also shared between variants.
-        var meshCache = (reuseCache ?? new MeshReuseCache()).Entries;
+        var reuse = reuseCache ?? new MeshReuseCache();
+        var meshCache = reuse.Entries;
         Dictionary<int, List<(int MeshKey, int MaterialKey, NodeLodAssignment NodeAssignment)>> meshRefsByGroup = new();
 
         foreach(var group in groups)
@@ -257,6 +264,8 @@ internal class FbxMeshConverter
         {
             var modelKey = groupIndexToModelKey[groupIndex];
             var model = item.ModelPool[modelKey];
+            // one group = one lightmap: its coords are fitted into 0..1 together (a set lightmap size stays as it is)
+            FitLightmapCoords(item, meshRefs, reuse);
             foreach (var (meshKey, materialKey, nodeAssignment) in meshRefs)
             {
                 var mesh = item.MeshPool[meshKey];
@@ -276,6 +285,99 @@ internal class FbxMeshConverter
 
         return ToolResult.Success(None.Value, nameof(FbxGbxConverter));
     }
+
+    /// <summary>
+    /// Lightmap coords must lie in 0..1: the item stores them as 16 bit 0..1 values (crystal geometry), anything
+    /// outside is clamped and the faces lose their lightmap. A group's coords may use any range in Blender: they are
+    /// fitted into 0..1 together (uniform scale + offset, the layout is kept). The size computed from the mesh data
+    /// follows on its own (same texel density); a lightmap size set by the user is kept as set.
+    /// Meshes shared with a group that needed another fit get their own copy.
+    /// </summary>
+    static void FitLightmapCoords(
+        NormalizedItem item,
+        List<(int MeshKey, int MaterialKey, NodeLodAssignment NodeAssignment)> meshRefs,
+        MeshReuseCache reuse)
+    {
+        Vec2[]? SourceOf(NormalizedMesh m) =>
+            reuse.LightmapFits.TryGetValue(m, out var fit) ? fit.Source : m.LightmapCoords;
+
+        float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
+        foreach (var key in meshRefs.Select(r => r.MeshKey).Distinct())
+        {
+            var source = SourceOf(item.MeshPool[key]);
+            if (source is null)
+                continue;
+            foreach (var uv in source)
+            {
+                minX = MathF.Min(minX, uv.X); maxX = MathF.Max(maxX, uv.X);
+                minY = MathF.Min(minY, uv.Y); maxY = MathF.Max(maxY, uv.Y);
+            }
+        }
+        if (minX > maxX)
+            return;
+
+        const float eps = 1e-5f;
+        var extent = MathF.Max(maxX - minX, maxY - minY);
+        var scale = extent > 1f + eps ? 1f / extent : 1f;
+        static float Shift(float min, float max) => min < -eps ? -min : max > 1f + eps ? 1f - max : 0f;
+        var offset = new Vector2(Shift(minX * scale, maxX * scale), Shift(minY * scale, maxY * scale));
+
+        Vec2[] Apply(Vec2[] source) =>
+            source.Select(uv => new Vec2(uv.X * scale + offset.X, uv.Y * scale + offset.Y)).ToArray();
+
+        var copies = new Dictionary<int, int>();
+        for (int i = 0; i < meshRefs.Count; i++)
+        {
+            var (meshKey, materialKey, nodeAssignment) = meshRefs[i];
+            if (copies.TryGetValue(meshKey, out var copyKey))
+            {
+                meshRefs[i] = (copyKey, materialKey, nodeAssignment);
+                continue;
+            }
+            var mesh = item.MeshPool[meshKey];
+            if (mesh.LightmapCoords is null)
+                continue;
+
+            if (reuse.LightmapFits.TryGetValue(mesh, out var fit))
+            {
+                if (fit.Offset == offset && fit.Scale == scale)
+                    continue;
+                var copy = CopyMesh(mesh);
+                copy.LightmapCoords = Apply(fit.Source);
+                copyKey = item.MeshPool.Keys.Max() + 1;
+                item.MeshPool[copyKey] = copy;
+                reuse.LightmapFits[copy] = (fit.Source, offset, scale);
+                copies[meshKey] = copyKey;
+                meshRefs[i] = (copyKey, materialKey, nodeAssignment);
+                continue;
+            }
+
+            reuse.LightmapFits[mesh] = (mesh.LightmapCoords, offset, scale);
+            if (scale != 1f || offset != Vector2.Zero)
+                mesh.LightmapCoords = Apply(mesh.LightmapCoords);
+        }
+    }
+
+    static NormalizedMesh CopyMesh(NormalizedMesh m) => new()
+    {
+        Positions = m.Positions,
+        Normals = m.Normals,
+        TexCoords0 = m.TexCoords0,
+        LightmapCoords = m.LightmapCoords,
+        TexCoords1 = m.TexCoords1,
+        TexCoords2 = m.TexCoords2,
+        Colors = m.Colors,
+        Colors2 = m.Colors2,
+        Indices = m.Indices,
+        TangentUs = m.TangentUs,
+        TangentVs = m.TangentVs,
+        DirtyVision = m.DirtyVision,
+        IsStatic = m.IsStatic,
+        SkipVision = m.SkipVision,
+        CompressTexCoords = m.CompressTexCoords,
+        CompressLocalFloat3 = m.CompressLocalFloat3,
+        Name = m.Name,
+    };
 
     static int GetOrAddMaterial(NormalizedItem item, CPlugMaterialUserInst materialInstance)
     {
