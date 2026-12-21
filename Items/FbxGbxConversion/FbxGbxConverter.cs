@@ -672,6 +672,7 @@ public class FbxGbxConverter
             return ToolResult.Fail(lightResult);
 
         SetAttachmentLocations(item, rootModel, config, variant);
+        AddPlacementPatches(item, rootModel, config, variant);
 
         var fxResult = AddParticleFx(item, rootModel, scene, configIndex, variant);
         if (fxResult.IsFailure)
@@ -828,6 +829,26 @@ public class FbxGbxConverter
             });
         }
     }
+    /// <summary>One PlacementPatch child per patch of the config (identity transform, the edges are in item space).</summary>
+    void AddPlacementPatches(NormalizedItem item, NormalizedModel containerModel, FbxGbxConversionInput config, string? variant)
+    {
+        foreach (var patch in config.ItemConfig.PatchAttachments.Where(p => IsInVariant(p.Variant, variant)))
+        {
+            int modelKey = item.ModelPool.Count == 0 ? 0 : item.ModelPool.Keys.Max() + 1;
+            item.ModelPool[modelKey] = new NormalizedModel
+            {
+                Type = ModelType.PlacementPatch,
+                PlacementPatch = PlacementPatchUtils.CreatePlacementPatch(patch),
+            };
+            containerModel.Children.Add(new EntityRef
+            {
+                ModelKey = modelKey,
+                Position = Vector3.Zero,
+                Rotation = Quaternion.Identity,
+            });
+        }
+    }
+
     /// <summary>Adds one ParticleFx child per fx node, placed at the node's world transform. Nodes sharing an fx system share one model.</summary>
     ToolResult<None> AddParticleFx(NormalizedItem item, NormalizedModel containerModel, ImportedScene scene, ConfigIndex configIndex, string? variant)
     {
@@ -885,6 +906,13 @@ public class FbxGbxConverter
             for (int i = 0; i < tree.PropagationEmissionPositions.Length; ++i)
                 tree.PropagationEmissionPositions[i] = Vector3.Multiply(tree.PropagationEmissionPositions[i], itemConfig.Scale);
             tree.PropagationEmissionSpawnRadius *= itemConfig.Scale;
+        }
+
+        // patches are surfaces of the mesh: always scaled with it
+        foreach (var patch in itemConfig.PatchAttachments)
+        {
+            patch.EdgeA = patch.EdgeA.Select(v => (GBX.NET.Vec3)Vector3.Multiply(v, itemConfig.Scale)).ToArray();
+            patch.EdgeB = patch.EdgeB.Select(v => (GBX.NET.Vec3)Vector3.Multiply(v, itemConfig.Scale)).ToArray();
         }
 
         if (itemConfig.ScaleOptions == null)

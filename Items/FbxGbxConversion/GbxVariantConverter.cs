@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 using System.Text.Json;
 using TM_GenericMapping.Items.FbxGbxConversion.Serialization;
 using TM_GenericMapping.Items.MeshCompilation;
@@ -29,8 +29,10 @@ internal static class GbxVariantConverter
 
     /// <summary>Tags everything converted since the given indices with the variant.</summary>
     public static void TagVariant(GbxFbxContext ctx, string variant, int firstMesh, int firstLight, int firstAttachment, int firstFx,
-        int firstInstance)
+        int firstInstance, int firstPatch)
     {
+        for (int i = firstPatch; i < ctx.Config.PatchAttachments.Count; i++)
+            ctx.Config.PatchAttachments[i].Variant = variant;
         for (int i = firstInstance; i < ctx.Config.Instances.Count; i++)
             ctx.Config.Instances[i].Variant = variant;
         // the socket is not tagged: FbxMeshConverter.ExtractSockets uses it for every variant
@@ -39,8 +41,8 @@ internal static class GbxVariantConverter
                 ctx.Config.Meshes[i].Variant = variant;
         for (int i = firstLight; i < ctx.Config.Lights.Count; i++)
             ctx.Config.Lights[i].Variant = variant;
-        for (int i = firstAttachment; i < ctx.Config.Attachments.Count; i++)
-            ctx.Config.Attachments[i].Variant = variant;
+        for (int i = firstAttachment; i < ctx.Config.VariantAttachments.Count; i++)
+            ctx.Config.VariantAttachments[i].Variant = variant;
         for (int i = firstFx; i < ctx.Config.ParticleFx.Count; i++)
             ctx.Config.ParticleFx[i].Variant = variant;
     }
@@ -68,8 +70,10 @@ internal static class GbxVariantConverter
             ctx.Scene.Lights.Remove(lightsByName[light.Name]);
         }
 
-        foreach (var attachment in MergeGroups(ctx.Config.Attachments, a => a.Variant, AttachmentSignature, variantCount))
-            ctx.Config.Attachments.Remove(attachment);
+        foreach (var attachment in MergeGroups(ctx.Config.VariantAttachments, a => a.Variant, AttachmentSignature, variantCount))
+            ctx.Config.VariantAttachments.Remove(attachment);
+        foreach (var patch in MergeGroups(ctx.Config.PatchAttachments, p => p.Variant, PatchSignature, variantCount))
+            ctx.Config.PatchAttachments.Remove(patch);
 
         foreach (var fx in MergeGroups(ctx.Config.ParticleFx, f => f.Variant, f => FxSignature(f, nodesByName[f.Name].GlobalTransform), variantCount))
         {
@@ -103,7 +107,8 @@ internal static class GbxVariantConverter
             var kept = onePerVariant[0];
             if (kept is MeshConfig meshConfig) meshConfig.Variant = null;
             if (kept is LightConfig lightConfig) lightConfig.Variant = null;
-            if (kept is AttachementConfig attachment) attachment.Variant = null;
+            if (kept is VariantAttachmentConfig attachment) attachment.Variant = null;
+            if (kept is PatchAttachmentConfig patch) patch.Variant = null;
             if (kept is ParticleFxConfig fx) fx.Variant = null;
             if (kept is InstanceConfig instance) instance.Variant = null;
             remove.AddRange(onePerVariant.Skip(1));
@@ -121,7 +126,14 @@ internal static class GbxVariantConverter
         return $"{copy.ToJsonString()} {Round(node.GlobalTransform)} {meshes}";
     }
 
-    static string AttachmentSignature(AttachementConfig attachment)
+    static string PatchSignature(PatchAttachmentConfig patch)
+    {
+        var copy = JsonSerializer.SerializeToNode(patch)!.AsObject();
+        copy.Remove("Variant");
+        return copy.ToJsonString();
+    }
+
+    static string AttachmentSignature(VariantAttachmentConfig attachment)
     {
         var copy = JsonSerializer.SerializeToNode(attachment)!.AsObject();
         copy.Remove("Variant");

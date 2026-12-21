@@ -611,6 +611,8 @@ public class ItemParser
                 return ParseVegetTreeModel(vegetTreeModel, entityRefBase, normalizedItem);
             case CPlugFxSystem fxSystem:
                 return ParseFxSystem(fxSystem, entityRefBase, normalizedItem);
+            case CPlugPlacementPatch placementPatch:
+                return ParsePlacementPatch(placementPatch, entityRefBase, normalizedItem);
             case null:
                 {
                     switch (entRef?.Params)
@@ -969,6 +971,29 @@ public class ItemParser
         {
             Type = ModelType.ParticleFx,
             FxSystem = fxSystem,
+        };
+        normalizedItem.ModelPool.Add(key.GetHashCode(), model);
+        entityRef.ModelKey = key.GetHashCode();
+
+        return ToolResult.Success(nameof(ItemParser));
+    }
+
+    ToolResult<None> ParsePlacementPatch(CPlugPlacementPatch patch, EntityRefBase entityRef, NormalizedItem normalizedItem)
+    {
+        if (parseContext.nodeRefTable.TryGetKey(patch, out var key))
+        {
+            entityRef.ModelKey = key.GetHashCode();
+            return ToolResult.Success(nameof(ItemParser));
+        }
+
+        key = normalizedItem.ModelPool.Count.ToString();
+        parseContext.nodeRefTable.Register(key, patch);
+
+        // not normalized, the compiler writes the same node back
+        var model = new NormalizedModel()
+        {
+            Type = ModelType.PlacementPatch,
+            PlacementPatch = patch,
         };
         normalizedItem.ModelPool.Add(key.GetHashCode(), model);
         entityRef.ModelKey = key.GetHashCode();

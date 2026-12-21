@@ -1,4 +1,4 @@
-using GBX.NET;
+﻿using GBX.NET;
 using GBX.NET.Engines.Meta;
 using System.Numerics;
 using TM_GenericMapping.Items.FbxGbxConversion.Serialization;
@@ -59,7 +59,13 @@ public static class ConfigAxes
             km.RotAxis = Axis(km.RotAxis, toTarget).Axis;
         }
 
-        foreach (var attachment in config.Attachments)
+        foreach (var patch in config.PatchAttachments)
+        {
+            patch.EdgeA = patch.EdgeA.Select(v => (Vec3)Position(v, toTarget)).ToArray();
+            patch.EdgeB = patch.EdgeB.Select(v => (Vec3)Position(v, toTarget)).ToArray();
+        }
+
+        foreach (var attachment in config.VariantAttachments)
         {
             for (int i = 0; i < attachment.Positions.Length; i++)
                 attachment.Positions[i] = Position(attachment.Positions[i], toTarget);

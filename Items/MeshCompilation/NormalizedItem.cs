@@ -168,6 +168,8 @@ public enum ModelType
     ItemAttachmentGroup,
     VegetTreeModel,
     ParticleFx,
+    /// <summary>A CPlugPlacementPatch, written back as is (prefab entity without params).</summary>
+    PlacementPatch,
     /// <summary>
     /// Instance of a shared part: the geometry lives in external files (<see cref="NormalizedModel.PartFiles"/>).
     /// The compiler builds the wrapper by use: a static object, or a dyna object when the entity moves.
@@ -228,6 +230,8 @@ public class NormalizedModel
 
     // ParticleFx: stored as-is (too many fields to normalize), the compiler references this node directly
     public CPlugFxSystem? FxSystem { get; set; } = null;
+
+    public CPlugPlacementPatch? PlacementPatch { get; set; } = null;
 
     // ExternalPart: resolved part files (absolute paths), referenced by the built static/dyna object
     public List<string> PartFiles { get; set; } = [];

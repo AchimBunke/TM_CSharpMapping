@@ -210,7 +210,7 @@ public static class IconBadgeRenderer
 
     // attachments carry their kind in the "Type" option (podium slots, spectator spawns)
     static bool HasAttachmentType(ItemConfig config, string type)
-        => config.Attachments.Any(a => a.Options.Any(o => o.TryGetValue("Type", out var value) && string.Equals(value?.Trim(), type, StringComparison.OrdinalIgnoreCase)));
+        => config.VariantAttachments.Any(a => a.Options.Any(o => o.TryGetValue("Type", out var value) && string.Equals(value?.Trim(), type, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// The item's <see cref="PhysicsBadges"/> entries by priority, highest first. A surface counts when the material

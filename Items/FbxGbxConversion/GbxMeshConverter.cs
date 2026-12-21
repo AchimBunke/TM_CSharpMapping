@@ -126,11 +126,11 @@ internal static class GbxMeshConverter
                     if (!ctx.Item.ModelPool.TryGetValue(model.Variants[i].ModelKey, out var variantModel))
                         continue;
                     string variant = GbxVariantConverter.AddVariant(ctx, model.Variants[i], i);
-                    int firstMesh = ctx.Config.Meshes.Count, firstLight = ctx.Config.Lights.Count, firstAttachment = ctx.Config.Attachments.Count,
-                        firstFx = ctx.Config.ParticleFx.Count, firstInstance = ctx.Config.Instances.Count;
+                    int firstMesh = ctx.Config.Meshes.Count, firstLight = ctx.Config.Lights.Count, firstAttachment = ctx.Config.VariantAttachments.Count,
+                        firstFx = ctx.Config.ParticleFx.Count, firstInstance = ctx.Config.Instances.Count, firstPatch = ctx.Config.PatchAttachments.Count;
                     occurrences.Clear(); // LOD-split copies are merged within a variant only
                     Walk(ctx, variantModel, null, world, meshCache, occurrences, shapeCache);
-                    GbxVariantConverter.TagVariant(ctx, variant, firstMesh, firstLight, firstAttachment, firstFx, firstInstance);
+                    GbxVariantConverter.TagVariant(ctx, variant, firstMesh, firstLight, firstAttachment, firstFx, firstInstance, firstPatch);
                 }
                 break;
 
@@ -140,6 +140,10 @@ internal static class GbxMeshConverter
 
             case ModelType.ItemAttachmentGroup:
                 GbxAttachmentConverter.AddLocations(ctx, model.AttachmentGroup, world);
+                break;
+
+            case ModelType.PlacementPatch when model.PlacementPatch is not null:
+                ctx.Config.PatchAttachments.Add(PlacementPatchUtils.ReadPlacementPatch(model.PlacementPatch, world));
                 break;
 
             case ModelType.ItemAttachmentPoint:

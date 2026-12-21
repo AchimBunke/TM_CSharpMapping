@@ -431,6 +431,10 @@ public class ItemCompiler
                     if (model.FxSystem is null)
                         return ToolResult.Fail<CMwNod>(nameof(ItemCompiler), ErrorCodes.ItemCompiler.MissingFxSystem);
                     return ToolResult.Success<CMwNod>(model.FxSystem, nameof(ItemCompiler));
+                case ModelType.PlacementPatch:
+                    if (model.PlacementPatch is null)
+                        return ToolResult.Fail<CMwNod>(nameof(ItemCompiler), ErrorCodes.ItemCompiler.MissingFxSystem);
+                    return ToolResult.Success<CMwNod>(model.PlacementPatch, nameof(ItemCompiler));
                 default:
                     return ToolResult.Success<CMwNod>(GbxItemUtils.CreateCPlugPrefab(), nameof(ItemCompiler)); // empty container, nothing enabled
             }
@@ -2540,6 +2544,8 @@ public class ItemCompiler
             return false;
         if (buildSettings.Clusters.Any(c => c.Value.Type == ModelType.ParticleFx))
             return false; // fx systems only exist as prefab ents
+        if (buildSettings.Clusters.Any(c => c.Value.Type == ModelType.PlacementPatch))
+            return false; // placement patches only exist as prefab ents
         if (buildSettings.Clusters.Any(c => c.Value.Type == ModelType.ExternalPart))
             return false; // the common entity model merges geometry, shared parts are only references
 

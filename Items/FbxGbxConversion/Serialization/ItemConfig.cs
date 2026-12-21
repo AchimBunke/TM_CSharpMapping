@@ -61,8 +61,13 @@ public class ItemConfig
         get; set;
     }
 
-    [JsonPropertyName("Attachments")]
-    public List<AttachementConfig> Attachments { get; set; } = new List<AttachementConfig>();
+    /// <summary>Variant attachments (SPlacement / SPlacementGroup): points variants with fitting tags attach to.</summary>
+    [JsonPropertyName("VariantAttachments")]
+    public List<VariantAttachmentConfig> VariantAttachments { get; set; } = new List<VariantAttachmentConfig>();
+
+    /// <summary>Patch attachments (CPlugPlacementPatch prefab entities): strips PlacementClass items snap to.</summary>
+    [JsonPropertyName("PatchAttachments")]
+    public List<PatchAttachmentConfig> PatchAttachments { get; set; } = new List<PatchAttachmentConfig>();
 
     [JsonPropertyName("Scale")]
     public float Scale { get; set; } = 1.0f;
@@ -173,7 +178,7 @@ public class ItemConfig
     public List<ItemAttachmentLocation> CreateAttachmentLocations(string? variant = null)
     {
         List<ItemAttachmentLocation> locations = new List<ItemAttachmentLocation>();
-        foreach(var attachment in Attachments)
+        foreach(var attachment in VariantAttachments)
         {
             if (variant is not null && !string.IsNullOrEmpty(attachment.Variant) && attachment.Variant != variant)
                 continue;
@@ -355,7 +360,7 @@ public class ScaleConfig
     public bool ScaleLightmapSizeOverrides { get; set; } = true;
 
 }
-public class AttachementConfig
+public class VariantAttachmentConfig
 {
     /// <summary>Name of the variant (see ItemConfig.Variants) this attachment belongs to. Empty = part of every variant.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -373,6 +378,39 @@ public class AttachementConfig
 
     [JsonPropertyName("Rotations")]
     public Vec3[] Rotations { get; set; } = [];
+}
+
+/// <summary>
+/// One placement patch: two edge polylines (same point count; A = U 0, B = U 1, V runs along the points) and the
+/// group PlacementClass items match with their CompatibleGroupsIds / OnlyOnGroups. Written as a CPlugPlacementPatch
+/// prefab entity (identity transform), see PlacementPatchUtils.
+/// </summary>
+public class PatchAttachmentConfig
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonPropertyName("Name")]
+    public string? Name { get; set; } = null;
+
+    /// <summary>Name of the variant (see ItemConfig.Variants) this patch belongs to. Empty = part of every variant.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonPropertyName("Variant")]
+    public string? Variant { get; set; } = null;
+
+    [JsonPropertyName("Group")]
+    public string Group { get; set; } = "Border";
+
+    [JsonPropertyName("EdgeA")]
+    public Vec3[] EdgeA { get; set; } = [];
+
+    [JsonPropertyName("EdgeB")]
+    public Vec3[] EdgeB { get; set; } = [];
+
+    /// <summary>
+    /// Rotation of the patch frame around the up axis in degrees (chunk 09128000 U19). Vanilla: Border/BorderWall
+    /// +-90, Top 180, curved Road 0. Effect not fully known.
+    /// </summary>
+    [JsonPropertyName("Yaw")]
+    public float Yaw { get; set; } = 90f;
 }
 
 
