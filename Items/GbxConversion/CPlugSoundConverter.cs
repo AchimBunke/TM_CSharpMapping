@@ -25,6 +25,11 @@ public class SoundConfig
     public float RefDistance { get; set; } = 24f;
     /// <summary>distance (m) where the sound is silent, -1 = no limit (game default)</summary>
     public float MaxDistance { get; set; } = -1f;
+    /// <summary>how fast the sound gets quieter beyond RefDistance: 1 = game default, higher = faster,
+    /// 0 = same volume at any distance (tested in game)</summary>
+    public float RolloffFactor { get; set; } = 1f;
+    /// <summary>pitch shift while the listener moves relative to the sound (on in most game sounds)</summary>
+    public bool EnableDoppler { get; set; } = true;
     public float FadePlayDuration { get; set; }
     public float FadeStopDuration { get; set; }
     /// <summary>mixer group of the game's sound balance (13 = car one-shots like Turbo)</summary>
@@ -103,7 +108,8 @@ public class CPlugSoundConverter
 
         node.RefDistance = config.RefDistance;
         node.MaxDistance = config.MaxDistance;
-        node.EnableDoppler = true;
+        node.RolloffFactor = config.RolloffFactor;
+        node.EnableDoppler = config.EnableDoppler;
         node.DopplerFactor = 1f;
         c0F.U06 = 1f;                       // 1 in every game sound read so far
         node.RoomFxSend = config.Mode is CPlugSound.EMode.Direct or CPlugSound.EMode.Direct_w__attenuation ? 2 : 3;   // as the game's sounds
