@@ -26,10 +26,11 @@ public sealed partial class ParticleFxJsonWriter
 {
     public IList<string> Warnings { get; } = new List<string>();
 
-    /// <summary>What a named bitmap file reference is written as. Default: its file path.</summary>
-    public Func<string, string>? BitmapReference { get; set; }
+    /// <summary>What a named bitmap file reference is written as. Default: its file path (relative to the file holding it,
+    /// which is not the item for an emitter in its own .ParticleModel.Gbx).</summary>
+    public Func<GbxRefTableFile, string>? BitmapReference { get; set; }
     /// <summary>What a sound file reference (EffectNode.Sound, a .Sound.Gbx) is written as. Default: its file path.</summary>
-    public Func<string, string>? SoundReference { get; set; }
+    public Func<GbxRefTableFile, string>? SoundReference { get; set; }
     /// <summary>What a sound embedded in the fx (no file) is written as, null = left empty with a warning.</summary>
     public Func<CPlugSound, string, string?>? EmbeddedSound { get; set; }
 
@@ -105,7 +106,7 @@ public sealed partial class ParticleFxJsonWriter
             if (typeof(CPlugBitmap).IsAssignableFrom(under) && named)
             {
                 if (refFile is not null)
-                    return BitmapReference is null ? refFile.FilePath : BitmapReference(refFile.FilePath);
+                    return BitmapReference is null ? refFile.FilePath : BitmapReference(refFile);
                 if (SafeGet(get) is not null)
                     Warnings.Add($"{path}: embedded bitmap is not supported, left empty (pick a bitmap asset)");
                 return "";
@@ -113,7 +114,7 @@ public sealed partial class ParticleFxJsonWriter
             if (typeof(CPlugSound).IsAssignableFrom(under))
             {
                 if (refFile is not null)
-                    return SoundReference is null ? refFile.FilePath : SoundReference(refFile.FilePath);
+                    return SoundReference is null ? refFile.FilePath : SoundReference(refFile);
                 if (SafeGet(get) is CPlugSound embedded)
                 {
                     if (EmbeddedSound?.Invoke(embedded, path) is { } id)

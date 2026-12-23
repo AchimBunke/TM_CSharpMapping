@@ -69,6 +69,8 @@ internal static class FbxParticleFxConverter
         try
         {
             fxSystem = converter.ConvertFxSystem(fxJson);
+            if (!string.IsNullOrEmpty(configIndex.ItemConfig.FxEmitterFolder))
+                FxEmitterSharing.Share(fxSystem, configIndex.ItemConfig.FxEmitterFolder);
         }
         catch (Exception e)
         {

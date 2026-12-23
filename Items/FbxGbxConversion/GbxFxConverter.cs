@@ -81,10 +81,11 @@ internal static class GbxFxConverter
         var writer = new ParticleFxJsonWriter
         {
             // the forward converter reads a bitmap member as asset id (FbxParticleFxConverter.ResolveFileRef); any
-            // other string is taken as .Gbx file to embed. The Gbx has the bitmap as file relative to the item.
-            BitmapReference = path => ctx.ResolveItemFile(path) is { } file ? GbxMaterialConverter.GetOrAddAsset(ctx, file, AssetType.Bitmap) : path,
+            // other string is taken as .Gbx file to embed. The Gbx has the bitmap as file relative to the file
+            // holding the reference (the item, or the .ParticleModel.Gbx of a shared emitter).
+            BitmapReference = reference => ctx.ResolveRef(reference) is { } file ? GbxMaterialConverter.GetOrAddAsset(ctx, file, AssetType.Bitmap) : reference.FilePath,
             // sound emitters reference their .Sound.Gbx like bitmaps (FbxParticleFxConverter: AssetType.Sound)
-            SoundReference = path => ctx.ResolveItemFile(path) is { } file ? GbxMaterialConverter.GetOrAddAsset(ctx, file, AssetType.Sound) : path,
+            SoundReference = reference => ctx.ResolveRef(reference) is { } file ? GbxMaterialConverter.GetOrAddAsset(ctx, file, AssetType.Sound) : reference.FilePath,
             EmbeddedSound = (sound, _) => ExtractSound(ctx, sound),
         };
         var document = writer.WriteDocument(fxSystem);

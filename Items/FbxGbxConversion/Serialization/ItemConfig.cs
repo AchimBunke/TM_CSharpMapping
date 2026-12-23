@@ -102,6 +102,14 @@ public class ItemConfig
     [JsonPropertyName("ParticleFx")]
     public List<ParticleFxConfig> ParticleFx { get; set; } = new List<ParticleFxConfig>();
 
+    /// <summary>
+    /// Optional. Folder for the emitters of the particle fx: equal emitters of all items become one .ParticleModel.Gbx there.
+    /// It holds a folder link to every folder with textures of the fx (see FxEmitterSharing). Null = emitters are embedded.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonPropertyName("FxEmitterFolder")]
+    public string? FxEmitterFolder { get; set; } = null;
+
     /// <summary>Optional. If non-empty the item becomes a variant item with one variant per entry.</summary>
     [JsonPropertyName("Variants")]
     public List<VariantItemConfig> Variants { get; set; } = new List<VariantItemConfig>();
