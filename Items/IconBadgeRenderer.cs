@@ -2,6 +2,7 @@
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
+using System.Text.Json;
 using TM_GenericMapping.Items.FbxGbxConversion.Serialization;
 using TM_GenericMapping.Items.MeshCompilation;
 using TM_GenericMapping.Templating;
@@ -67,7 +68,7 @@ public static class IconBadgeRenderer
         (o => o.Embedded,   c => c.Assets.Any(a => a.Type != AssetType.GameTexture) ? "embedded.png" : null),
         (o => o.Variant,    c => c.Variants.Count > 0 ? "variant.png" : null),
         (o => o.Moving,     c => c.MovingGroups.Count > 0 ? "moving.png" : null),
-        (o => o.ParticleFx, c => c.ParticleFx.Count > 0 ? "particle_fx.png" : null),
+        (o => o.ParticleFx, c => GetFxBadge(c)),
         (o => o.VegetTree,  c => c.VegetTrees.Count > 0 || c.Meshes.Any(m => m.VegetTree is not null) ? "veget_tree.png" : null),
         (o => o.Lights,     c => c.Lights.Count == 0 ? null : c.Lights.All(l => l.NightOnly) ? "lights_night.png" : "lights.png"),
         (o => o.Lods,       c => c.Meshes.Any(m => m.Lods.Count > 0) ? "lods.png" : null),
@@ -206,6 +207,56 @@ public static class IconBadgeRenderer
         double toEdge = angle % sliceAngle;
         toEdge = Math.Min(toEdge, sliceAngle - toEdge);
         return toEdge < Math.PI / 2 && Math.Sqrt(dx * dx + dy * dy) * Math.Sin(toEdge) < 0.5;
+    }
+
+    /// <summary>
+    /// One badge for all fx of the item: particles, sound, or both. Fx without a recognized emitter
+    /// (e.g. a sub fx system referenced as .Gbx path) count as particles.
+    /// </summary>
+    static string? GetFxBadge(ItemConfig config)
+    {
+        if (config.ParticleFx.Count == 0)
+            return null;
+        bool particles = false, sound = false;
+        foreach (var fx in config.ParticleFx)
+            if (fx.Fx is { } document)
+                FindFxEmitters(document.ValueKind == JsonValueKind.Object && document.TryGetProperty("vfx", out var vfx) ? vfx : document, ref particles, ref sound);
+        return (particles, sound) switch
+        {
+            (true, true) => "fx_particles_sound.png",
+            (false, true) => "fx_sound.png",
+            _ => "particle_fx.png",
+        };
+    }
+
+    // walks the effect nodes of a tm-fx json system ({"props": {"Root": node}}) or node ({"props": {"Type", ...}})
+    static void FindFxEmitters(JsonElement node, ref bool particles, ref bool sound)
+    {
+        if (node.ValueKind != JsonValueKind.Object || !node.TryGetProperty("props", out var props) || props.ValueKind != JsonValueKind.Object)
+            return;
+        if (props.TryGetProperty("Type", out var type) && type.ValueKind == JsonValueKind.Number)
+        {
+            // CPlugFxSystem.EffectNode types
+            const int subFxSystem = 2, particleEmitter = 4, soundEmitter = 5;
+            switch (type.GetInt32())
+            {
+                case particleEmitter:
+                    particles = true;
+                    break;
+                case soundEmitter:
+                    sound = true;
+                    break;
+                case subFxSystem when props.TryGetProperty("SubSystem", out var path) && path.ValueKind == JsonValueKind.String:
+                    particles = true;   // .Gbx path, content unknown here
+                    break;
+            }
+        }
+        foreach (var key in (string[])["Root", "Child", "SubSystem"])
+            if (props.TryGetProperty(key, out var child))
+                FindFxEmitters(child, ref particles, ref sound);
+        if (props.TryGetProperty("Children", out var children) && children.ValueKind == JsonValueKind.Array)
+            foreach (var child in children.EnumerateArray())
+                FindFxEmitters(child, ref particles, ref sound);
     }
 
     // attachments carry their kind in the "Type" option (podium slots, spectator spawns)
