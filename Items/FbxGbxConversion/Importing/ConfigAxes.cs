@@ -63,6 +63,7 @@ public static class ConfigAxes
         {
             patch.EdgeA = patch.EdgeA.Select(v => (Vec3)Position(v, toTarget)).ToArray();
             patch.EdgeB = patch.EdgeB.Select(v => (Vec3)Position(v, toTarget)).ToArray();
+            patch.ProfileCurves = patch.ProfileCurves.Select(c => c.Select(v => (Vec3)Position(v, toTarget)).ToArray()).ToArray();
         }
 
         foreach (var attachment in config.VariantAttachments)

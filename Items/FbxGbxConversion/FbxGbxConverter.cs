@@ -916,6 +916,8 @@ public class FbxGbxConverter
         {
             patch.EdgeA = patch.EdgeA.Select(v => (GBX.NET.Vec3)Vector3.Multiply(v, itemConfig.Scale)).ToArray();
             patch.EdgeB = patch.EdgeB.Select(v => (GBX.NET.Vec3)Vector3.Multiply(v, itemConfig.Scale)).ToArray();
+            patch.ProfileCurves = patch.ProfileCurves
+                .Select(c => c.Select(v => (GBX.NET.Vec3)Vector3.Multiply(v, itemConfig.Scale)).ToArray()).ToArray();
         }
 
         if (itemConfig.ScaleOptions == null)

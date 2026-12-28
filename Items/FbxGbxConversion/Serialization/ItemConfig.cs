@@ -421,6 +421,13 @@ public class PatchAttachmentConfig
     public Vec3[] EdgeB { get; set; } = [];
 
     /// <summary>
+    /// Curves on the surface between edge A and edge B (hump, bowl), each running like the edges. Empty = straight
+    /// from edge A to edge B. Resampled to the point count of the edges.
+    /// </summary>
+    [JsonPropertyName("ProfileCurves")]
+    public Vec3[][] ProfileCurves { get; set; } = [];
+
+    /// <summary>
     /// Rotation of the patch frame around the up axis in degrees (chunk 09128000 U19). Vanilla: Border/BorderWall
     /// +-90, Top 180, curved Road 0. Effect not fully known.
     /// </summary>

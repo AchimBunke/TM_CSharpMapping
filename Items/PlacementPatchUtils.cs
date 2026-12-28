@@ -9,6 +9,8 @@ namespace TM_GenericMapping.Items;
 /// PatchAttachmentConfig &lt;-&gt; CPlugPlacementPatch (chunk 09128000 v12). Constants as in every vanilla patch
 /// (RoadTech blocks, SpecialStraight): U01/U02 0 (SpecialStraight 1, tested irrelevant), U08 65280, U10 255, U16 2,
 /// the rest empty. U14 = group, U04/U05 = edge A/B (equal point counts), U19 = rotation around up (Yaw).
+/// U15 = profile curves on the surface between the edges (bump 10, dirt 15, ice 14-16; flat patches none), same point
+/// count as the edges. Tested in game (Items/Claude/PatchCurves1): used on item patches too, stored order irrelevant.
 /// Tested in game (Items/Claude/PlacementStrip*): strips inside items take PlacementClass items.
 /// </summary>
 public static class PlacementPatchUtils
@@ -33,7 +35,7 @@ public static class PlacementPatchUtils
         c.U12 = 0;
         c.U13 = 0;
         c.U14 = string.IsNullOrWhiteSpace(config.Group) ? "Border" : config.Group.Trim();
-        c.U15 = [];
+        c.U15 = config.ProfileCurves.Where(p => p.Length >= 2).Select(p => Resample(p, a.Length)).ToArray();
         c.U16 = 2;
         c.U17 = "";
         c.U18 = default;
@@ -55,6 +57,7 @@ public static class PlacementPatchUtils
             Group = c.U14 ?? "",
             EdgeA = (c.U04 ?? []).Select(Tf).ToArray(),
             EdgeB = (c.U05 ?? []).Select(Tf).ToArray(),
+            ProfileCurves = (c.U15 ?? []).Where(p => p.Length >= 2).Select(p => p.Select(Tf).ToArray()).ToArray(),
             Yaw = MathF.Round(2f * MathF.Atan2(q.Y, q.W) * 180f / MathF.PI, 3),
         };
     }
