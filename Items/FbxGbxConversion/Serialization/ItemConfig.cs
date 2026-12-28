@@ -300,6 +300,13 @@ public class IconBadgeConfig
     [JsonPropertyName("Directory")]
     public string? Directory { get; set; } = null;
 
+    /// <summary>
+    /// Size of the waypoint, top row, physics and ghost badges in pixels of the 64px icon, 8 to 24. Badges that don't
+    /// fit any more are left out. The gameplay effects and the scale text keep their size.
+    /// </summary>
+    [JsonPropertyName("BadgeSize")]
+    public int BadgeSize { get; set; } = IconBadgeRenderer.DefaultBadgeSize;
+
     [JsonPropertyName("Waypoint")]
     public bool Waypoint { get; set; } = true;
     [JsonPropertyName("Variant")]

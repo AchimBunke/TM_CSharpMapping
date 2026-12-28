@@ -44,7 +44,7 @@ internal static class GbxMeshConverter
                     // no "< 0 = unset" check: ItemParser keys are string hashes and can be negative
                     if (!ctx.Item.ModelPool.TryGetValue(child.ModelKey, out var childModel))
                         continue;
-                    // same matrix as FbxMeshConverter.AnchorToMatrix: rotation, then translation (row vectors)
+                    // inverse of FbxMeshConverter.ToAnchorSpace: rotation, then translation (row vectors)
                     var local = Matrix4x4.CreateFromQuaternion(child.Rotation);
                     local.Translation = child.Position;
                     Walk(ctx, childModel, child, local * world, meshCache, occurrences, shapeCache);

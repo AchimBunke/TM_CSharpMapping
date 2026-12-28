@@ -25,7 +25,53 @@ internal class SocketDef
 
 internal class MeshReuseCache
 {
-    internal Dictionary<(int SourceMeshIndex, FbxMeshConverter.QuantizedMatrix LocalTransform, CPlugMaterialUserInst? Material), int> Entries { get; } = new();
+    /// <summary>Pooled meshes per source mesh + material, one entry per different local transform.</summary>
+    readonly Dictionary<(int SourceMeshIndex, CPlugMaterialUserInst? Material), List<(Matrix4x4 LocalTransform, float Tolerance, int MeshKey)>> _entries = new();
+
+    // rotation/scale part of the local transform
+    const float LinearTolerance = 1e-5f;
+    // translation in m: 0.1 mm, growing with the distance to the item origin (float positions have a spacing of
+    // 6e-5 m at 600 m, and a node's position is the result of several operations)
+    const float MinTranslationTolerance = 1e-4f;
+    const float TranslationTolerancePerMeter = 5e-7f;
+
+    /// <param name="distance">distance of the node to the item origin, decides how exact its position can be</param>
+    internal bool TryGet(int sourceMeshIndex, CPlugMaterialUserInst? material, Matrix4x4 localTransform, float distance, out int meshKey)
+    {
+        meshKey = -1;
+        if (!_entries.TryGetValue((sourceMeshIndex, material), out var candidates))
+            return false;
+        float tolerance = TranslationTolerance(distance);
+        foreach (var candidate in candidates)
+        {
+            if (!IsSameTransform(candidate.LocalTransform, localTransform, MathF.Max(tolerance, candidate.Tolerance)))
+                continue;
+            meshKey = candidate.MeshKey;
+            return true;
+        }
+        return false;
+    }
+
+    internal void Add(int sourceMeshIndex, CPlugMaterialUserInst? material, Matrix4x4 localTransform, float distance, int meshKey)
+    {
+        if (!_entries.TryGetValue((sourceMeshIndex, material), out var candidates))
+            _entries[(sourceMeshIndex, material)] = candidates = new();
+        candidates.Add((localTransform, TranslationTolerance(distance), meshKey));
+    }
+
+    static float TranslationTolerance(float distance) => MathF.Max(MinTranslationTolerance, distance * TranslationTolerancePerMeter);
+
+    static bool IsSameTransform(Matrix4x4 a, Matrix4x4 b, float translationTolerance)
+    {
+        for (int row = 0; row < 4; row++)
+        {
+            float tolerance = row == 3 ? translationTolerance : LinearTolerance;
+            for (int column = 0; column < 4; column++)
+                if (!(MathF.Abs(a[row, column] - b[row, column]) <= tolerance))
+                    return false;
+        }
+        return true;
+    }
 
     /// <summary>
     /// Lightmap fit applied to a pooled mesh (see FbxMeshConverter.FitLightmapCoords): the coords as they came from the
@@ -172,11 +218,15 @@ internal class FbxMeshConverter
         return (translation, rot);
     }
 
-    public static Matrix4x4 AnchorToMatrix(System.Numerics.Vector3 position, System.Numerics.Quaternion rotation)
+    /// <summary>
+    /// Transform relative to a group anchor. The anchor position is subtracted before rotating: multiplying with the
+    /// inverted anchor matrix adds and subtracts rotated world positions, far from the origin the rounding of that is
+    /// bigger than real differences between transforms.
+    /// </summary>
+    static Matrix4x4 ToAnchorSpace(Matrix4x4 globalTransform, System.Numerics.Vector3 anchorPosition, System.Numerics.Quaternion anchorRotation)
     {
-        var rotMatrix = Matrix4x4.CreateFromQuaternion(rotation);
-        rotMatrix.Translation = position;
-        return rotMatrix;
+        globalTransform.Translation -= anchorPosition;
+        return globalTransform * Matrix4x4.CreateFromQuaternion(System.Numerics.Quaternion.Inverse(anchorRotation));
     }
 
     public static ToolResult<None> ExtractMeshes(
@@ -196,14 +246,11 @@ internal class FbxMeshConverter
         // the same node) are only converted/stored once. We intentionally do NOT merge submeshes by
         // material here (unlike the old converter), since merging would combine otherwise-shareable meshes
         // into a single unique blob and break reuse detection.
-        // The local transform is quantized before being used as a key: it is derived via Matrix4x4.Decompose
-        // and Matrix4x4.Invert, so two occurrences of the same shape that only differ by their node's world
-        // position/rotation (and therefore should produce mathematically identical local geometry once
-        // anchor-relative) can still differ by floating-point rounding noise. Comparing raw bits would make
-        // the cache miss in that case and defeat mesh reuse/instancing.
+        // The local transforms are compared with a tolerance (see MeshReuseCache): two occurrences of the same
+        // shape that only differ by their node's world position/rotation have mathematically identical local
+        // transforms, but they still differ by floating-point rounding noise.
         // Pass one MeshReuseCache for the whole item so meshes are also shared between variants.
         var reuse = reuseCache ?? new MeshReuseCache();
-        var meshCache = reuse.Entries;
         Dictionary<int, List<(int MeshKey, int MaterialKey, NodeLodAssignment NodeAssignment)>> meshRefsByGroup = new();
 
         foreach(var group in groups)
@@ -219,9 +266,8 @@ internal class FbxMeshConverter
                 if (nodeAssignment.GroupIndexOverride < 0)
                     continue;
 
-                var anchorMatrix = AnchorToMatrix(groupIndexToAnchorPosition[nodeAssignment.GroupIndexOverride], groupIndexToAnchorRotation[nodeAssignment.GroupIndexOverride]);
-                Matrix4x4.Invert(anchorMatrix, out var invAnchor);
-                var localTransform = node.GlobalTransform * invAnchor;
+                var localTransform = ToAnchorSpace(node.GlobalTransform, groupIndexToAnchorPosition[nodeAssignment.GroupIndexOverride], groupIndexToAnchorRotation[nodeAssignment.GroupIndexOverride]);
+                float distance = node.GlobalTransform.Translation.Length();
 
                 if (!meshRefsByGroup.TryGetValue(nodeAssignment.GroupIndexOverride, out var groupList))
                     meshRefsByGroup[nodeAssignment.GroupIndexOverride] = groupList = new();
@@ -232,14 +278,13 @@ internal class FbxMeshConverter
                     var material = materials[mesh.MaterialIndex];
                     if (material.IsPlaceholder && !node.NodeConfig.MeshFlags.IsTrigger())
                         continue;   // a mesh without a valid material (e.g. an empty material slot) is not exported
-                    var cacheKey = (meshIndex, QuantizedMatrix.From(localTransform), material.MaterialInstance);
 
-                    if (!meshCache.TryGetValue(cacheKey, out var meshKey))
+                    if (!reuse.TryGet(meshIndex, material.MaterialInstance, localTransform, distance, out var meshKey))
                     {
                         var normMesh = ConvertMesh(mesh, material, localTransform, node.NodeConfig);
                         meshKey = item.MeshPool.Count == 0 ? 0 : item.MeshPool.Keys.Max() + 1;
                         item.MeshPool[meshKey] = normMesh;
-                        meshCache[cacheKey] = meshKey;
+                        reuse.Add(meshIndex, material.MaterialInstance, localTransform, distance, meshKey);
                     }
 
                     int materialKey;
@@ -753,29 +798,6 @@ internal class FbxMeshConverter
         Vec3? TangentV,
         int? Color,
         int? Color2);
-
-    /// <summary>
-    /// A <see cref="Matrix4x4"/> quantized to a fixed decimal precision so it can be used as a reliable
-    /// dictionary key. Transforms derived via decomposition/inversion (as used for anchor-relative local
-    /// transforms) are mathematically equal for repeated instances of the same shape but can differ by tiny
-    /// floating-point rounding noise, which would otherwise defeat exact-equality-based mesh reuse.
-    /// </summary>
-    internal readonly record struct QuantizedMatrix(
-        long M11, long M12, long M13, long M14,
-        long M21, long M22, long M23, long M24,
-        long M31, long M32, long M33, long M34,
-        long M41, long M42, long M43, long M44)
-    {
-        private const float Precision = 100000f; // 1e-5 tolerance
-
-        public static QuantizedMatrix From(Matrix4x4 m) => new(
-            Quantize(m.M11), Quantize(m.M12), Quantize(m.M13), Quantize(m.M14),
-            Quantize(m.M21), Quantize(m.M22), Quantize(m.M23), Quantize(m.M24),
-            Quantize(m.M31), Quantize(m.M32), Quantize(m.M33), Quantize(m.M34),
-            Quantize(m.M41), Quantize(m.M42), Quantize(m.M43), Quantize(m.M44));
-
-        private static long Quantize(float value) => (long)MathF.Round(value * Precision);
-    }
 
     static float GetDeterminant3x3(Matrix4x4 m)
     {

@@ -13,10 +13,10 @@ namespace TM_GenericMapping.Items;
 /// <summary>
 /// Draws small badges onto the (64x64) item icon, telling what's inside the item:
 /// <code>
-/// [waypoint]        [..][..][..][..]   top row, 12px, right to left by priority, "+" when full
+/// [waypoint]        [..][..][..][..]   top row, 12px by default, right to left by priority, "+" when full
 ///
 /// [physics]                            left edge: up to 4 physics badges, stacked from the bottom up
-/// [physics/ghost] [ 50% ] [ effect ]   bottom: 12px badge, scale text, 24px gameplay effect(s)
+/// [physics/ghost] [ 50% ] [ effect ]   bottom: badge, scale text, 24px gameplay effect(s)
 /// </code>
 /// Up to <see cref="MaxEffects"/> different effects share the effect square as pie slices (halves, thirds, quarters).
 /// Every badge is a PNG in Templates/IconBadges (effect sprites: Templates/icons-24.png) and can be
@@ -25,7 +25,10 @@ namespace TM_GenericMapping.Items;
 /// </summary>
 public static class IconBadgeRenderer
 {
-    const int BadgeSize = 12;
+    /// <summary>Size the built-in badges are drawn for.</summary>
+    public const int DefaultBadgeSize = 12;
+    const int MinBadgeSize = 8;
+    const int MaxBadgeSize = 24;
     const int BadgeGap = 1;
     const int EffectSize = 24;   // sprite size of icons-24.png, also used by ItemEffectVariantCreator
     const string EffectSheetFile = "icons-24.png";
@@ -87,12 +90,14 @@ public static class IconBadgeRenderer
         var dir = options.Directory;
         int width = icon.GetLength(0);
         int height = icon.GetLength(1);
+        int badgeSize = Math.Clamp(options.BadgeSize, MinBadgeSize, MaxBadgeSize);
+        int step = badgeSize + BadgeGap;
 
         // top-left: waypoint
         var waypoint = config.Waypoint?.Type ?? EWaypointType.None;
         bool hasWaypointBadge = false;
         if (options.Waypoint && waypoint != EWaypointType.None)
-            hasWaypointBadge = DrawBadge(icon, $"waypoint_{waypoint}.png", 0, 0, BadgeSize, dir);
+            hasWaypointBadge = DrawBadge(icon, $"waypoint_{waypoint}.png", 0, 0, badgeSize, dir);
 
         // top row, ordered by priority
         var topBadges = TopBadges
@@ -103,17 +108,21 @@ public static class IconBadgeRenderer
 
         // slots from the right edge to the left, the waypoint keeps the first one
         List<int> slotsX = [];
-        for (int x = width - BadgeSize; x >= 0; x -= BadgeSize + BadgeGap)
+        for (int x = width - badgeSize; x >= 0; x -= step)
             slotsX.Add(x);
         if (hasWaypointBadge)
-            slotsX.RemoveAll(x => x < BadgeSize + BadgeGap);
+            slotsX.RemoveAll(x => x < step);
         if (topBadges.Count > slotsX.Count && slotsX.Count > 0)
         {
-            topBadges = topBadges.Take(slotsX.Count - 1).ToList();
-            topBadges.Add("more.png");
+            topBadges = topBadges.Take(Math.Max(slotsX.Count - 1, 1)).ToList();
+            if (slotsX.Count > 1)   // a "+" alone would say nothing
+                topBadges.Add("more.png");
         }
         for (int i = 0; i < topBadges.Count && i < slotsX.Count; i++)
-            DrawBadge(icon, topBadges[i], slotsX[i], 0, BadgeSize, dir);
+            DrawBadge(icon, topBadges[i], slotsX[i], 0, badgeSize, dir);
+        // the left edge ends below what's in the top-left corner
+        bool cornerUsed = hasWaypointBadge || slotsX.Take(topBadges.Count).Any(x => x < badgeSize);
+        int leftEdgeTop = cornerUsed ? step : 0;
 
         // bottom: the scale text goes into whatever space the two corners leave
         int freeLeft = 0;
@@ -127,14 +136,16 @@ public static class IconBadgeRenderer
             leftBadges = ["ghost.png"];
         else if (options.Physics)
             leftBadges = GetPhysicsBadges(config, library).Take(Math.Clamp(options.MaxPhysics, 1, MaxPhysicsBadges)).Select(n => $"physics_{n}.png").ToList();
-        int stackTop = height - BadgeSize;
+        int stackTop = height - badgeSize;
         foreach (var badge in leftBadges.Take(MaxPhysicsBadges))
         {
-            if (!DrawBadge(icon, badge, 0, stackTop, BadgeSize, dir))
+            if (stackTop < leftEdgeTop)
+                break;
+            if (!DrawBadge(icon, badge, 0, stackTop, badgeSize, dir))
                 continue;
-            if (stackTop == height - BadgeSize)
-                freeLeft = BadgeSize + BadgeGap;   // only the bottom badge shares the row with the scale text
-            stackTop -= BadgeSize + BadgeGap;
+            if (stackTop == height - badgeSize)
+                freeLeft = step;   // only the bottom badge shares the row with the scale text
+            stackTop -= step;
         }
 
         // bottom-right: gameplay effects, triggers first, then surfaces
