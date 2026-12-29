@@ -617,15 +617,12 @@ public class ItemCompiler
     }
     ToolResult<CPlugSolid2Model> GetOrCreateSolid2Model(NormalizedItem item, List<(Guid Id, InstanceSettings Instance)> instances, ClusterSettings cluster, BuildSettings buildSettings)
     {
-        if (instances.Count == 0)
-            return ToolResult.Success(CreateEmptySolid2Model(item), nameof(ItemCompiler));
-
         var key = ComputeSolidMeshKey(instances);
         if (!compileContext.CompileOptions.Optimization.HasFlag(ItemCompilerOptimization.ProhibitInstanceSharing) &&
             compileContext.nodeRefTable.TryGetNode<CPlugSolid2Model>(key, out var cached))
             return ToolResult.Success(cached, nameof(ItemCompiler));
 
-        var solid = CreateSolid2Model(item, instances, cluster, buildSettings);
+        var solid = instances.Count == 0 ? CreateEmptySolid2Model(item) : CreateSolid2Model(item, instances, cluster, buildSettings);
 
         compileContext.nodeRefTable.Register(key, solid);
         return ToolResult.Success(solid, nameof(ItemCompiler));

@@ -59,9 +59,9 @@ internal class MeshReuseCache
         candidates.Add((localTransform, TranslationTolerance(distance), meshKey));
     }
 
-    static float TranslationTolerance(float distance) => MathF.Max(MinTranslationTolerance, distance * TranslationTolerancePerMeter);
+    internal static float TranslationTolerance(float distance) => MathF.Max(MinTranslationTolerance, distance * TranslationTolerancePerMeter);
 
-    static bool IsSameTransform(Matrix4x4 a, Matrix4x4 b, float translationTolerance)
+    internal static bool IsSameTransform(Matrix4x4 a, Matrix4x4 b, float translationTolerance)
     {
         for (int row = 0; row < 4; row++)
         {
@@ -223,7 +223,7 @@ internal class FbxMeshConverter
     /// inverted anchor matrix adds and subtracts rotated world positions, far from the origin the rounding of that is
     /// bigger than real differences between transforms.
     /// </summary>
-    static Matrix4x4 ToAnchorSpace(Matrix4x4 globalTransform, System.Numerics.Vector3 anchorPosition, System.Numerics.Quaternion anchorRotation)
+    internal static Matrix4x4 ToAnchorSpace(Matrix4x4 globalTransform, System.Numerics.Vector3 anchorPosition, System.Numerics.Quaternion anchorRotation)
     {
         globalTransform.Translation -= anchorPosition;
         return globalTransform * Matrix4x4.CreateFromQuaternion(System.Numerics.Quaternion.Inverse(anchorRotation));
@@ -264,6 +264,9 @@ internal class FbxMeshConverter
                 if (node.Node.MeshIndices.Count == 0)
                     continue;
                 if (nodeAssignment.GroupIndexOverride < 0)
+                    continue;
+                if ((group.SkipVisible || group.SkipCollision)
+                    && (ComputeMeshProperties(node.NodeConfig, group) & (MeshProperties.Visible | MeshProperties.Collidable)) == 0)
                     continue;
 
                 var localTransform = ToAnchorSpace(node.GlobalTransform, groupIndexToAnchorPosition[nodeAssignment.GroupIndexOverride], groupIndexToAnchorRotation[nodeAssignment.GroupIndexOverride]);
@@ -319,7 +322,7 @@ internal class FbxMeshConverter
                     MeshKey = meshKey,
                     MaterialKey = materialKey,
                     LODMask = nodeAssignment.LODMask,
-                    Properties = ComputeMeshProperties(nodeAssignment.NodeDef.NodeConfig),
+                    Properties = ComputeMeshProperties(nodeAssignment.NodeDef.NodeConfig, groups[groupIndex]),
                     PreLightGenerator = GbxItemUtils.ComputePreLightGenFromMeshData(mesh),
                 };
                 if(nodeAssignment.NodeDef.NodeConfig.LightmapSize.HasValue && meshRef.PreLightGenerator != null)
@@ -442,12 +445,12 @@ internal class FbxMeshConverter
         return newKey;
     }
 
-    static MeshProperties ComputeMeshProperties(MeshConfig meshConfig)
+    static MeshProperties ComputeMeshProperties(MeshConfig meshConfig, NodeDefGroup group)
     {
         var properties = MeshProperties.Enabled;
-        if (!meshConfig.MeshFlags.HasFlag(MeshFlags.NonCollidable))
+        if (!meshConfig.MeshFlags.HasFlag(MeshFlags.NonCollidable) && !group.SkipCollision)
             properties |= MeshProperties.Collidable;
-        if (!meshConfig.MeshFlags.HasFlag(MeshFlags.Invisible))
+        if (!meshConfig.MeshFlags.HasFlag(MeshFlags.Invisible) && !group.SkipVisible)
             properties |= MeshProperties.Visible;
         if (meshConfig.Lods.Count > 0)
             properties |= MeshProperties.LOD;

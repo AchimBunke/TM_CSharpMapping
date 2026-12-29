@@ -24,6 +24,17 @@ public enum ItemConversionOptions
     IgnoreMeshesWithInvalidMaterials = 1 << 1,
     SkipStaticItemGrouping = 1 << 2,
 }
+
+/// <summary>How moving groups with the same mesh but different anchors share it, see MovingMeshSharing.</summary>
+public enum MovingMeshSharingMode
+{
+    /// <summary>only what needs no additional moving object: same anchor to the mesh, or a group that doesn't turn</summary>
+    Auto,
+    /// <summary>the mesh becomes an attached moving object, every group keeps its own collision</summary>
+    KeepCollision,
+    /// <summary>mesh and collision become an attached moving object: smallest, but those groups can't be hit</summary>
+    NoCollision,
+}
 public class ItemConfig
 {
     [JsonPropertyName("Version")] 
@@ -75,6 +86,17 @@ public class ItemConfig
     [JsonPropertyName("ScaleOptions")]
     public ScaleConfig? ScaleOptions { get; set; }
 
+
+    [JsonPropertyName("MovingMeshSharing")]
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    public MovingMeshSharingMode MovingMeshSharing { get; set; } = MovingMeshSharingMode.Auto;
+
+    /// <summary>
+    /// Moving groups attached to another one (ParentMovingGroupId) have no collision in the game: true = their shape is
+    /// replaced by one shared placeholder. Shared parts keep theirs, it is in their files.
+    /// </summary>
+    [JsonPropertyName("DiscardAttachedCollision")]
+    public bool DiscardAttachedCollision { get; set; } = false;
 
     [JsonPropertyName("DisableAutoCreateSound")]
     public bool? DisableAutoCreateSound { get; set; } = null;

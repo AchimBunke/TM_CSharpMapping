@@ -205,7 +205,7 @@ public class FbxGbxConverter
     }
 
     /// <summary>moving group nodes the user made collidable (else the group's dyna has no DynaShape of its own)</summary>
-    static bool HasOwnCollision(NodeDefGroup group)
+    internal static bool HasOwnCollision(NodeDefGroup group)
         => group.Nodes.Any(n => !n.NodeDef.NodeConfig.MeshFlags.HasFlag(MeshFlags.NonCollidable));
 
     /// <summary>
@@ -238,12 +238,30 @@ public class FbxGbxConverter
     }
 
     /// <summary>static + dynamic slot, as for a collidable mesh of a moving group (one shape, two refs)</summary>
-    static void AddGroupShape(NormalizedItem item, NormalizedModel model, NormalizedShape shape)
+    /// <param name="existingKey">key of the shape if it is in the pool already</param>
+    static int AddGroupShape(NormalizedItem item, NormalizedModel model, NormalizedShape shape, int? existingKey = null)
     {
-        int shapeKey = item.ShapePool.Count == 0 ? 0 : item.ShapePool.Keys.Max() + 1;
-        item.ShapePool[shapeKey] = shape;
+        int shapeKey = existingKey ?? (item.ShapePool.Count == 0 ? 0 : item.ShapePool.Keys.Max() + 1);
+        item.ShapePool.TryAdd(shapeKey, shape);
         model.Shapes.Add(new ShapeRef { ShapeKey = shapeKey, Role = ShapeRole.Static });
         model.Shapes.Add(new ShapeRef { ShapeKey = shapeKey, Role = ShapeRole.Dynamic });
+        return shapeKey;
+    }
+
+    /// <summary>
+    /// One zero-area triangle with all corners on <paramref name="at"/>: a valid DynaShape (CollisionOnlyParts CO_06 /
+    /// CO_10) with nothing to hit (a zero-area LINE collides, CO_07).
+    /// </summary>
+    static NormalizedShape PointShape(Vector3 at)
+    {
+        var p = new GBX.NET.Vec3(at.X, at.Y, at.Z);
+        return new NormalizedShape
+        {
+            Positions = [p, p, p],
+            Indices = [0, 1, 2],
+            SurfaceMaterialIds = [CPlugSurface.MaterialId.Concrete],
+            SurfaceGameplayIds = [CPlugSurface.GameplayId.None],
+        };
     }
 
     /// <summary>a NotCollidable material (water, decals) adds no collision triangles (ItemCompiler skips them)</summary>
@@ -275,12 +293,9 @@ public class FbxGbxConverter
             case "Point":
             case "Below":
             {
-                // one zero-area triangle (all corners on one point): a valid DynaShape (CollisionOnlyParts CO_06 / CO_10),
-                // nothing with an extent to hit (a zero-area LINE collides, CO_07). "Below": 10 km down, TM space (Y up)
-                // in the group's own frame: a rotating group swings it around its pivot
+                // "Below": 10 km down, TM space (Y up) in the group's own frame: a rotating group swings it around its pivot
                 var at = placeholder == "Below" ? center - new Vector3(0, CollisionPlaceholderBelow, 0) : center;
-                var p = new GBX.NET.Vec3(at.X, at.Y, at.Z);
-                shape = new NormalizedShape { Positions = [p, p, p], Indices = [0, 1, 2] };
+                shape = PointShape(at);
                 break;
             }
             default:
@@ -288,9 +303,6 @@ public class FbxGbxConverter
                     $"Moving group '{groupId}' has no collision: make one of its meshes collidable, add a collision-only shared part " +
                     "to the group, or let the converter generate a placeholder collision (export setting 'Moving Group w/o Collision').");
         }
-        int triangles = shape.Indices.Length / 3;
-        shape.SurfaceMaterialIds = Enumerable.Repeat(CPlugSurface.MaterialId.Concrete, triangles).ToArray();
-        shape.SurfaceGameplayIds = Enumerable.Repeat(CPlugSurface.GameplayId.None, triangles).ToArray();
         AddGroupShape(item, model, shape);
         return ToolResult.Success(nameof(FbxGbxConverter));
     }
@@ -500,6 +512,8 @@ public class FbxGbxConverter
         if (res.IsFailure)
             return ToolResult.Fail(res);
 
+        groups = MovingMeshSharing.Apply(groups, config.ItemConfig.MovingMeshSharing, scene);
+
         // A Start without waypoint trigger: the socket is the item's spawn on its own (GroupNodes only attaches
         // sockets to trigger groups)
         if (config.ItemConfig.Waypoint?.Type == GBX.NET.Engines.GameData.CGameItemModel.EWaypointType.Start
@@ -642,13 +656,29 @@ public class FbxGbxConverter
         for (int i = 0; i < groups.Count; i++)
         {
             var group = groups[i];
-            if (!string.IsNullOrEmpty(group.RelativeMovingParentGroupId))
+            if (group.RelativeMovingParentGroup is { } parentGroup)
+                groupIndexToEntityRef[i].RelativeMovingParentKey = groupIndexToModelKey[groups.IndexOf(parentGroup)];
+            else if (!string.IsNullOrEmpty(group.RelativeMovingParentGroupId))
                 groupIndexToEntityRef[i].RelativeMovingParentKey = MovingGroupModelKey(group.RelativeMovingParentGroupId);
         }
         foreach (var part in partEntities)
         {
             if (!string.IsNullOrEmpty(part.ParentMovingGroup))
                 part.Entity.RelativeMovingParentKey = MovingGroupModelKey(part.ParentMovingGroup);
+        }
+
+        int? placeholderShapeKey = null;   // one for all groups without their own collision
+        for (int i = 0; i < groups.Count; i++)
+        {
+            if (config.ItemConfig.DiscardAttachedCollision && groups[i].Type == ModelType.Dynamic
+                && groupIndexToEntityRef[i].RelativeMovingParentKey is not null)
+                groups[i].SkipCollision = true;
+            if (!groups[i].SkipCollision)
+                continue;
+            var model = item.ModelPool[groupIndexToModelKey[i]];
+            model.Shapes.Clear();
+            model.GameplayMainDir = null;   // part of the shape, all groups share one
+            placeholderShapeKey = AddGroupShape(item, model, PointShape(Vector3.Zero), placeholderShapeKey);
         }
 
         var meshResult = FbxMeshConverter.ExtractMeshes(scene, groups, materials, nodes, config, item,
@@ -763,7 +793,7 @@ public class FbxGbxConverter
         // static or moving mesh group the item can't carry lights at all.
         int lightGroupIndex = groups.FindIndex(g => g.Type == ModelType.Static);
         if (lightGroupIndex < 0)
-            lightGroupIndex = groups.FindIndex(g => g.Type == ModelType.Dynamic);
+            lightGroupIndex = groups.FindIndex(g => g.Type == ModelType.Dynamic && !g.SkipVisible);
         if (lightGroupIndex < 0)
             return ToolResult.Fail(nameof(FbxGbxConverter), ErrorCodes.ItemCompiler.MissingVisibleMesh,
                 $"Light(s) {string.Join(", ", lights.Select(l => $"'{l.LightConfig.Name}'"))} need a visible mesh, but the item only has trigger meshes. " +

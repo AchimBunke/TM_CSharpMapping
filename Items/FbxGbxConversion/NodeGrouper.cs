@@ -49,6 +49,13 @@ internal class NodeDefGroup
     public string? VegetTree { get; set; } = null;
     public string? OriginalGroupId { get; set; } = null;
 
+    /// <summary>The group this one is attached to, set for the mesh of a split group (<see cref="MovingMeshSharing"/>), else found by <see cref="RelativeMovingParentGroupId"/>.</summary>
+    public NodeDefGroup? RelativeMovingParentGroup { get; set; } = null;
+    /// <summary>Its visible meshes are not written: they are in a group attached to this one.</summary>
+    public bool SkipVisible { get; set; } = false;
+    /// <summary>Its collision is not written, it gets a placeholder shape instead.</summary>
+    public bool SkipCollision { get; set; } = false;
+
     public NPlugDyna_SKinematicConstraint? KinematicConstraint { get; set; }
     public NPlugDynaObjectModel_SInstanceParams? DynaObjectModelParams { get; set; }
     public LegacyGameplayId? TriggerGameplayId { get; set; }
