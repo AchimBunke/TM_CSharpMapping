@@ -28,6 +28,7 @@ public class VariantItemBuilder
             PlacementParam = normalizedItem.PlacementParam,
             Description = normalizedItem.Description,
             Name = normalizedItem.Name,
+            Author = normalizedItem.Author,
             Icon = normalizedItem.Icon,
             IconWebP = normalizedItem.IconWebP,
             WaypointType = normalizedItem.WaypointType,

@@ -86,6 +86,7 @@ public class GbxFbxConverter(DMaterialLibrary materialLibrary)
     {
         var item = ctx.Item;
         ctx.Config.Name = item.Name;
+        ctx.Config.AuthorName = item.Author;
         ctx.Config.Description = string.IsNullOrEmpty(item.Description) ? null : item.Description;
         // names come from the config, nothing is encoded in node names
         ctx.Config.ConversionOptions = ItemConversionOptions.None;

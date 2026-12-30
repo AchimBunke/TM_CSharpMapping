@@ -832,6 +832,7 @@ public class FbxGbxConverter
             IconCodec.PremultiplyAlpha(item.Icon);
         }
         item.Name = !string.IsNullOrWhiteSpace(config.ItemConfig.Name) ? config.ItemConfig.Name! : "Unnamed Item";
+        item.Author = config.ItemConfig.AuthorName?.Trim() ?? "";
         item.Description = !string.IsNullOrWhiteSpace(config.ItemConfig.Description) ? config.ItemConfig.Description! : "No Description";
         item.WaypointType = config.ItemConfig.Waypoint?.Type ?? GBX.NET.Engines.GameData.CGameItemModel.EWaypointType.None;
 

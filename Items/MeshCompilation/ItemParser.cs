@@ -102,6 +102,7 @@ public class ItemParser
         normalizedItem.IconWebP = item.IconWebP;
         normalizedItem.Icon = item.Icon ?? IconCodec.DecodeWebP(item.IconWebP);
         normalizedItem.Name = item.Name ?? string.Empty;
+        normalizedItem.Author = item.Ident?.Author ?? string.Empty;
         normalizedItem.Description = item.Description ?? string.Empty;
         normalizedItem.WaypointType = item.WaypointType;
         normalizedItem.ItemFlags = item.ItemFlags;

@@ -59,7 +59,8 @@ public struct CompileOptions()
 }
 public struct ItemCompilerSettings
 {
-    public string Author;
+    /// <summary>Author of every item this compiler builds. Empty = <see cref="NormalizedItem.Author"/>.</summary>
+    public string? Author;
 };
 public class ItemCompiler
 {
@@ -114,14 +115,13 @@ public class ItemCompiler
 
     CompileContext compileContext;
     ItemCompilerSettings _settings;
-    Ident _ident;
+    const string DefaultAuthor = "TM_CSharpMapping";
     ItemLightConverter _lightConverter = new();
 
     public ItemCompiler() : this(new()) { }
     public ItemCompiler(ItemCompilerSettings settings)
     {
         _settings = settings;
-        _ident = new Ident("", 26, _settings.Author ?? "TM_CSharpMapping");
         compileContext = new();
         _lightConverter = new ItemLightConverter();
     }
@@ -2038,12 +2038,17 @@ public class ItemCompiler
         => $"{value.X.ToString("R", CultureInfo.InvariantCulture)},{value.Y.ToString("R", CultureInfo.InvariantCulture)},{value.Z.ToString("R", CultureInfo.InvariantCulture)},{value.W.ToString("R", CultureInfo.InvariantCulture)}";
 
 
+    string ResolveAuthor(NormalizedItem item)
+        => !string.IsNullOrWhiteSpace(_settings.Author) ? _settings.Author
+            : !string.IsNullOrWhiteSpace(item.Author) ? item.Author
+            : DefaultAuthor;
+
     void FillItemData(CGameItemModel item, NormalizedItem normalizedItem, BuildSettings buildSettings)
     {
         item.Name = string.IsNullOrWhiteSpace(normalizedItem.Name) ? "New Item" : normalizedItem.Name;
         ChunkSafeItemOperations.SetIcon(item, normalizedItem.Icon, normalizedItem.IconWebP);
         item.Description = string.IsNullOrWhiteSpace(normalizedItem.Description) ? "No Description" : normalizedItem.Description;
-        item.Ident = _ident;
+        item.Ident = new Ident("", 26, ResolveAuthor(normalizedItem));
         item.ItemFlags = normalizedItem.ItemFlags;
         if ((int)item.ItemFlags == 1)
             item.ItemFlags = EItemFlags.None;

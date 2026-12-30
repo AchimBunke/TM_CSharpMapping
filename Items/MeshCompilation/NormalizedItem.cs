@@ -20,6 +20,8 @@ public class NormalizedItem
     public Color[,]? Icon { get; set; }
     public string Description { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
+    /// <summary>Author written into the item (CGameItemModel.Ident). Empty = the compiler's default.</summary>
+    public string Author { get; set; } = string.Empty;
     public EWaypointType WaypointType { get; set; } = EWaypointType.None;
     /// <summary>
     /// Spawn of a Start item without a waypoint trigger (item space). The game accepts a Start that only has a spawn
