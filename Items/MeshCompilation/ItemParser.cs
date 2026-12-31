@@ -64,7 +64,7 @@ public class ItemParser
         }
         else if (ItemExtensions.TryGetCommonItemEntityModel(item, out var commonEntityModel))
         {
-            var result = ParseCommonItemEntityModel(commonEntityModel, normalizedItem);
+            var result = ParseCommonItemEntityModel(commonEntityModel, null, normalizedItem);
             if (result.IsFailure)
                 return ToolResult.Fail(result);
         }
@@ -606,6 +606,8 @@ public class ItemParser
                 return ParseTriggerSpecial(triggerSpecial, entityRef!, normalizedItem);
             case NPlugTrigger_SWaypoint triggerWaypoint:
                 return ParseTriggerWaypoint(triggerWaypoint, entityRef!, normalizedItem);
+            case CGameCommonItemEntityModel commonItemEntityModel:
+                return ParseCommonItemEntityModel(commonItemEntityModel, entityRefBase, normalizedItem);
             case CPlugPrefab nestedPrefab:
                 return ParsePrefab(nestedPrefab, entityRefBase, normalizedItem);
             case CPlugVegetTreeModel vegetTreeModel:
@@ -1603,9 +1605,15 @@ public class ItemParser
     }
 
 
-    ToolResult<None> ParseCommonItemEntityModel(CGameCommonItemEntityModel commonItemEntityModel, NormalizedItem normalizedItem)
+    /// <param name="entityRef">The variant the model belongs to, null: it is the whole item.</param>
+    ToolResult<None> ParseCommonItemEntityModel(CGameCommonItemEntityModel commonItemEntityModel, EntityRefBase? entityRef, NormalizedItem normalizedItem)
     {
-        var containerkey = normalizedItem.ModelPool.Count;
+        if (entityRef is not null && parseContext.nodeRefTable.TryGetKey(commonItemEntityModel, out var parsedKey))
+        {
+            entityRef.ModelKey = parsedKey.GetHashCode();   // several variants with the same model
+            return ToolResult.Success(nameof(ItemParser));
+        }
+        var containerkey = normalizedItem.ModelPool.Count.ToString();
 
         if (commonItemEntityModel.StaticObject is null)
             return ToolResult.Fail(nameof(ItemParser), ErrorCodes.ItemParser.MissingMesh);
@@ -1616,8 +1624,14 @@ public class ItemParser
         {
             Type = ModelType.Container,
         };
-        normalizedItem.ModelPool.Add(containerkey, container);
-        normalizedItem.Model = container;
+        normalizedItem.ModelPool.Add(containerkey.GetHashCode(), container);
+        if (entityRef is null)
+            normalizedItem.Model = container;
+        else
+        {
+            entityRef.ModelKey = containerkey.GetHashCode();
+            parseContext.nodeRefTable.Register(containerkey, commonItemEntityModel);
+        }
 
         // mesh
         var staticMeshRef = new EntityRef()
@@ -1724,6 +1738,7 @@ public class ItemParser
     {
         if (variant.EntityModel is not CPlugPrefab && 
             variant.EntityModel is not CPlugStaticObjectModel &&
+            variant.EntityModel is not CGameCommonItemEntityModel &&
             variant.EntityModel is not CPlugVegetTreeModel)
             return ToolResult.Fail(nameof(ItemParser), ErrorCodes.ItemParser.UnsupportedVariantType);
 
