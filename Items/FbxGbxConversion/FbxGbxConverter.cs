@@ -80,7 +80,7 @@ public class FbxGbxConverter
             return ToolResult.Fail(normalizedItemResult);
 
         var buildSettings = BuildSettings.DefaultFromItem(normalizedItemResult.Value);
-        var compiler = new ItemCompiler();
+        var compiler = new ItemCompiler(new() { Generator = conversionInput.ItemConfig.Generator });
         var itemResult = compiler.Compile(normalizedItemResult.Value, buildSettings, compileOptions ?? new CompileOptions());
 
         if (itemResult.IsFailure)
@@ -123,7 +123,7 @@ public class FbxGbxConverter
         AddCollisionOnlyPlaceholder(normalizedItemResult.Value);
 
         var buildSettings = BuildSettings.DefaultFromItem(normalizedItemResult.Value);
-        var partResult = new ItemCompiler().CompileSharedPart(normalizedItemResult.Value, buildSettings,
+        var partResult = new ItemCompiler(new() { Generator = conversionInput.ItemConfig.Generator }).CompileSharedPart(normalizedItemResult.Value, buildSettings,
             new CompileOptions { Target = ItemModel.Prefab, Optimization = ItemCompilerOptimization.None });
         if (partResult.IsFailure)
             return ToolResult.Fail(partResult);

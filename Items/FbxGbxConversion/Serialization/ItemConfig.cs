@@ -50,6 +50,11 @@ public class ItemConfig
     [JsonPropertyName("AuthorName")]
     public string AuthorName { get; set; } = "";
 
+    /// <summary>Tool that wrote the config, with its version ("Blendermania 4.6.0"): goes into the item's mark (<see cref="ItemMark"/>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [JsonPropertyName("Generator")]
+    public string? Generator { get; set; }
+
     [JsonPropertyName("Name")]
     public string? Name { get; set; } = null;
 

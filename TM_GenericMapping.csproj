@@ -46,6 +46,11 @@
     <EmbeddedResource Include="Templates\IconBadges\*.png" />
   </ItemGroup>
 
+  <!-- written by the release workflow: all version tags, ItemMark numbers the releases with it -->
+  <ItemGroup Condition="Exists('releases.txt')">
+    <EmbeddedResource Include="releases.txt" LogicalName="TM_GenericMapping.releases.txt" />
+  </ItemGroup>
+
   <ItemGroup>
     <None Include="LICENSE" Pack="true" PackagePath="\" />
     <None Include="README.md" Pack="true" PackagePath="\" />

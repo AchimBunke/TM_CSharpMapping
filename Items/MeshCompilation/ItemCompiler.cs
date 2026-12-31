@@ -61,6 +61,8 @@ public struct ItemCompilerSettings
 {
     /// <summary>Author of every item this compiler builds. Empty = <see cref="NormalizedItem.Author"/>.</summary>
     public string? Author;
+    /// <summary>Tool that builds the items, with its version ("Blendermania 4.6.0"): part of their mark (<see cref="ItemMark"/>).</summary>
+    public string? Generator;
 };
 public class ItemCompiler
 {
@@ -115,6 +117,7 @@ public class ItemCompiler
 
     CompileContext compileContext;
     ItemCompilerSettings _settings;
+    readonly string _markText;
     const string DefaultAuthor = "TM_CSharpMapping";
     ItemLightConverter _lightConverter = new();
 
@@ -122,6 +125,7 @@ public class ItemCompiler
     public ItemCompiler(ItemCompilerSettings settings)
     {
         _settings = settings;
+        _markText = ItemMark.CreateText(settings.Generator);
         compileContext = new();
         _lightConverter = new ItemLightConverter();
     }
@@ -779,12 +783,12 @@ public class ItemCompiler
         solid.Materials = [];
 
         var c = solid.GetChunk<CPlugSolid2Model.Chunk090BB000>();
-        c!.U06 = $"CSharpMapping ItemCompiler Solid2Model: {item.Name}";
+        c!.U06 = _markText;
         c.U18 = 0;
         c.U19 = [];
         c.Version = 34;
 
-        solid.FileWriteTime = DateTime.Now;
+        solid.FileWriteTime = ItemMark.WriteTime();
 
 
         return solid;
@@ -2049,12 +2053,13 @@ public class ItemCompiler
         ChunkSafeItemOperations.SetIcon(item, normalizedItem.Icon, normalizedItem.IconWebP);
         item.Description = string.IsNullOrWhiteSpace(normalizedItem.Description) ? "No Description" : normalizedItem.Description;
         item.Ident = new Ident("", 26, ResolveAuthor(normalizedItem));
+        ItemMark.AddChunk(item, _markText);
         item.ItemFlags = normalizedItem.ItemFlags;
         if ((int)item.ItemFlags == 1)
             item.ItemFlags = EItemFlags.None;
         item.DefaultPlacement = normalizedItem.PlacementParam ?? GbxTemplateLibrary.CreatePlacementParamTemplate();
         if (item.EntityModel is CPlugPrefab prefab)
-            prefab.FileWriteTime = DateTime.Now;
+            prefab.FileWriteTime = ItemMark.WriteTime();
 
         if (buildSettings.Clusters.Any(c => c.Value.WaypointType.HasValue))
         {
@@ -2850,7 +2855,7 @@ public class ItemCompiler
         MergeLights(target, solid2Model);
 
         target.PreLightGenerator = GbxItemUtils.MergePreLightGenerator(target.PreLightGenerator, solid2Model.PreLightGenerator);
-        target.FileWriteTime = DateTime.Now;
+        target.FileWriteTime = ItemMark.WriteTime();
 
     }
     void MergeLights(CPlugSolid2Model target, CPlugSolid2Model solid2Model)

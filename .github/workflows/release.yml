@@ -45,6 +45,12 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      # numbers the releases for the mark in built items (Items/ItemMark.cs): order must stay the same, oldest first
+      - name: List releases
+        run: |
+          git tag -l 'v*' --sort=creatordate > releases.txt
+          tail -n 3 releases.txt
+
       - name: Restore
         run: dotnet restore ${{ env.PROJECT_PATH }}
 

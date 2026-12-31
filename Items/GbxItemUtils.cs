@@ -244,7 +244,7 @@ public static class GbxItemUtils
         var prefab = new CPlugPrefab()
         {
             Ents = [],
-            FileWriteTime = DateTime.Now,
+            FileWriteTime = ItemMark.WriteTime(),
             Version = 11,
         };
         return prefab;

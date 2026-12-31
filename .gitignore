@@ -401,3 +401,5 @@ FodyWeavers.xsd
 *.sln.iml
 
 CLAUDE.md
+# written by the release workflow
+/releases.txt

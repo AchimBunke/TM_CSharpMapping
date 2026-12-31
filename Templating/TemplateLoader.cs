@@ -128,7 +128,7 @@ public static class GbxTemplateLibrary
         var prefab = new CPlugPrefab()
         {
             Ents = [],
-            FileWriteTime = DateTime.Now,
+            FileWriteTime = Items.ItemMark.WriteTime(),
             Version = 11,
         };
         return new GbxTemplate<CPlugPrefab>(prefab);
